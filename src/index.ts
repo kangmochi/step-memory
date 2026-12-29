@@ -2,6 +2,12 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { resolveConfig } from "./config.js";
 
+export * from "./types.js";
+export * from "./ingest/git.js";
+export * from "./ingest/sessions.js";
+export * from "./store/memory-store.js";
+export * from "./store/agents-sync.js";
+
 const config = resolveConfig();
 
 const server = new McpServer({
