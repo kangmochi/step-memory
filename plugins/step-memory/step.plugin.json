@@ -1,0 +1,9 @@
+{
+  "id": "step-memory",
+  "name": "StepMemory",
+  "version": "1.0.0",
+  "description": "Zero-hook cross-session engineering memory and citation-backed regression guard for Step Code.",
+  "skills": ["skills"],
+  "commands": ["commands"],
+  "mcpServers": ".mcp.json"
+}

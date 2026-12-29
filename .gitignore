@@ -1,0 +1,5 @@
+node_modules/
+.stepmemory/
+demo-billing-app/
+.env*
+*.log

@@ -1,0 +1,11 @@
+{
+  "name": "step-memory-marketplace",
+  "plugins": [
+    {
+      "name": "step-memory",
+      "source": "./plugins/step-memory",
+      "version": "1.0.0",
+      "description": "Zero-hook engineering memory and citation-backed regression guard for Step Code."
+    }
+  ]
+}
