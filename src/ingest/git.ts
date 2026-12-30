@@ -212,6 +212,22 @@ export function getGitInfo(projectPath: string): GitInfo {
   };
 }
 
+export function isGitRepository(projectPath: string): boolean {
+  try {
+    return git(resolve(projectPath), ["rev-parse", "--is-inside-work-tree"]).trim() === "true";
+  } catch {
+    return false;
+  }
+}
+
+export function listGitCommitShas(projectPath: string): string[] {
+  const output = git(resolve(projectPath), ["rev-list", "--all"]);
+  return output
+    .trim()
+    .split(/\r?\n/)
+    .filter((sha) => /^[0-9a-f]{40}$/i.test(sha));
+}
+
 export function extractGitHistory(
   projectPath: string,
   options: GitHistoryOptions = {},

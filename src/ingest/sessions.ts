@@ -433,3 +433,16 @@ export function extractStepCodeSessions(
   }
   return sessions;
 }
+
+export function countStepCodeSessionFiles(
+  projectPath: string,
+  stepCodeHome = join(homedir(), ".stepcode"),
+): number {
+  const files = new Set<string>();
+  for (const root of [stepCodeHome, join(resolve(projectPath), ".stepcode")]) {
+    for (const filePath of discoverJsonlFiles(root)) {
+      files.add(filePath);
+    }
+  }
+  return files.size;
+}

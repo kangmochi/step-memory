@@ -157,6 +157,41 @@ export function appendRunRecord(projectPath: string, record: RunRecord): void {
   appendFileSync(paths.runs, `${JSON.stringify(validated)}\n`, "utf8");
 }
 
+export function loadRunRecords(projectPath: string): RunRecord[] {
+  const { runs } = getMemoryPaths(projectPath);
+  let text: string;
+  try {
+    text = readFileSync(runs, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return [];
+    }
+    throw error;
+  }
+  const records: RunRecord[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) {
+      continue;
+    }
+    try {
+      const raw = JSON.parse(line) as Record<string, unknown>;
+      const normalized =
+        raw.verdict === "pass"
+          ? { ...raw, verdict: "PASS" }
+          : raw.verdict === "fail"
+            ? { ...raw, verdict: "BLOCK" }
+            : raw;
+      const parsed = RunRecordSchema.safeParse(normalized);
+      if (parsed.success) {
+        records.push(parsed.data);
+      }
+    } catch {
+      // Ignore malformed or partially written run records.
+    }
+  }
+  return records;
+}
+
 export function mergeMemories(
   existing: MemoryItem[],
   incoming: MemoryItem[],

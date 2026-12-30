@@ -29,7 +29,7 @@ test("memory store saves atomically, loads, and appends run records", (t) => {
   const run: RunRecord = {
     kind: "guard",
     timestamp: "2026-01-02T00:00:00.000Z",
-    verdict: "pass",
+    verdict: "PASS",
     violationCount: 0,
     promptTokens: 100,
     cachedTokens: 80,

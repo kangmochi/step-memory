@@ -52,23 +52,27 @@ export const GuardViolationSchema = z.strictObject({
   severity: MemorySeveritySchema,
   title: NonEmptyStringSchema,
   rule: NonEmptyStringSchema,
+  file: z.string(),
+  diffExcerpt: z.string(),
+  violatedRule: NonEmptyStringSchema,
+  evidenceCommit: z.string(),
+  reason: NonEmptyStringSchema,
+  suggestedFix: NonEmptyStringSchema,
   files: StringListSchema,
   symbols: StringListSchema,
-  evidenceCommits: StringListSchema,
   antiPatterns: StringListSchema,
   matchedAntiPatterns: StringListSchema,
-  reason: NonEmptyStringSchema,
 });
 export type GuardViolation = z.infer<typeof GuardViolationSchema>;
 
-export const GuardVerdictSchema = z.enum(["pass", "fail"]);
+export const GuardVerdictSchema = z.enum(["PASS", "WARN", "BLOCK"]);
 export type GuardVerdict = z.infer<typeof GuardVerdictSchema>;
 
 export const GuardReportSchema = z.strictObject({
   verdict: GuardVerdictSchema,
+  summary: NonEmptyStringSchema,
+  checkedFiles: StringListSchema,
   violations: z.array(GuardViolationSchema),
-  checkedMemories: z.number().int().nonnegative(),
-  generatedAt: TimestampSchema,
 });
 export type GuardReport = z.infer<typeof GuardReportSchema>;
 
