@@ -7,6 +7,9 @@ export * from "./ingest/git.js";
 export * from "./ingest/sessions.js";
 export * from "./store/memory-store.js";
 export * from "./store/agents-sync.js";
+export * from "./llm/schemas.js";
+export * from "./llm/prompts.js";
+export * from "./llm/step5-client.js";
 
 const config = resolveConfig();
 
