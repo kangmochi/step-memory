@@ -6,8 +6,21 @@ import {
   extractGitHistory,
   extractWorkingDiff,
   getGitInfo,
+  resolveCommitSha,
 } from "../../src/ingest/git.js";
 import { git, initGitRepository, makeTempDirectory } from "./helpers.js";
+
+test("resolveCommitSha normalizes formatted SHAs and rejects ambiguous prefixes", () => {
+  const first = `abcdef0${"1".repeat(33)}`;
+  const second = `abcdef0${"2".repeat(33)}`;
+  assert.equal(resolveCommitSha(" `ABCDEF01` ", [first, second]), first);
+  assert.equal(resolveCommitSha(first.toUpperCase(), [first, second]), first);
+  assert.equal(resolveCommitSha("ABCDEF01", [`\`${first.toUpperCase()}\``]), first);
+  assert.equal(resolveCommitSha("abcdef0", [first, second]), null);
+  assert.equal(resolveCommitSha("abc123", [first]), null);
+  assert.equal(resolveCommitSha("`xyz1234`", [first]), null);
+  assert.equal(resolveCommitSha("deadbeef", [first]), null);
+});
 
 test("getGitInfo and extractGitHistory ingest chronological filtered commits", (t) => {
   const repo = makeTempDirectory(t, "stepmemory-git-history-");

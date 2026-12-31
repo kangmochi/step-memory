@@ -12,6 +12,7 @@ import {
   extractWorkingDiff,
   isGitRepository,
   listGitCommitShas,
+  resolveCommitSha,
   type GitCommit,
 } from "../ingest/git.js";
 import {
@@ -210,7 +211,7 @@ function formatCommits(commits: GitCommit[]): string {
   return commits
     .map(
       (commit) =>
-        `Commit: ${commit.sha}\nDate: ${commit.date}\nSubject: ${commit.subject}\nBody: ${commit.body}\nFiles: ${commit.files.join(", ")}\nPatch:\n${commit.patch}`,
+        `Full commit SHA: ${commit.sha}\nAbbreviated commit SHA: ${commit.shortSha}\nDate: ${commit.date}\nSubject: ${commit.subject}\nBody: ${commit.body}\nChanged files: ${commit.files.join(", ")}\nDiff:\n${commit.patch}`,
     )
     .join("\n\n");
 }
@@ -219,19 +220,6 @@ function formatSessions(sessions: SessionExcerpt[]): string {
   return sessions
     .map((session) => `Session: ${session.sessionId}\nTimestamp: ${session.timestamp}\n${session.content}`)
     .join("\n\n");
-}
-
-function groundCommitSha(value: string, allowed: string[]): string | null {
-  const candidate = value.trim().toLowerCase();
-  const exact = allowed.find((sha) => sha.toLowerCase() === candidate);
-  if (exact) {
-    return exact;
-  }
-  if (!/^[0-9a-f]{7,39}$/.test(candidate)) {
-    return null;
-  }
-  const matches = allowed.filter((sha) => sha.toLowerCase().startsWith(candidate));
-  return matches.length === 1 ? (matches[0] ?? null) : null;
 }
 
 function runRecord(
@@ -298,7 +286,7 @@ function groundGuardResult(
       continue;
     }
     const evidenceCommit = violation.evidence_commit
-      ? groundCommitSha(violation.evidence_commit, memory.evidenceCommits)
+      ? resolveCommitSha(violation.evidence_commit, memory.evidenceCommits)
       : (memory.evidenceCommits[0] ?? "");
     if (violation.evidence_commit && !evidenceCommit) {
       ungroundedReferences.push({
@@ -392,7 +380,7 @@ function groundedRecall(
       continue;
     }
     const evidenceCommit = warning.evidence_commit
-      ? groundCommitSha(warning.evidence_commit, memory.evidenceCommits)
+      ? resolveCommitSha(warning.evidence_commit, memory.evidenceCommits)
       : (memory.evidenceCommits[0] ?? "");
     if (warning.evidence_commit && !evidenceCommit) {
       dropped += 1;
@@ -483,9 +471,13 @@ export function createMemoryToolHandlers(dependencies: ToolDependencies): Memory
         rationale: memory.rationale,
         files: memory.files,
         symbols: memory.symbols,
-        evidenceCommits: memory.evidence_commits
-          .map((sha) => groundCommitSha(sha, allowedCommits))
-          .filter((sha): sha is string => sha !== null),
+        evidenceCommits: [
+          ...new Set(
+            memory.evidence_commits
+              .map((sha) => resolveCommitSha(sha, allowedCommits))
+              .filter((sha): sha is string => sha !== null),
+          ),
+        ].sort(compareText),
         evidenceSessions: memory.evidence_sessions.filter((sessionId) =>
           allowedSessions.has(sessionId),
         ),

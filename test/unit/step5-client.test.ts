@@ -122,6 +122,8 @@ test("structured-output schemas are strict and prompts are cache-stable", () => 
     assert.ok(prompt.split(/\s+/).length > 256);
     assert.doesNotMatch(prompt, /\d{4}-\d{2}-\d{2}T/);
   }
+  assert.match(DISTILLATION_SYSTEM_PROMPT, /bug-fix commit/i);
+  assert.match(DISTILLATION_SYSTEM_PROMPT, /Do not cite the earlier commit/i);
 
   const database = makeDatabase([makeMemory()], "/project");
   const first = buildMemoryCheckMessages(database, "diff --git a/a.ts b/a.ts");

@@ -13,6 +13,7 @@ import {
   loadMemoryDatabase,
   loadRunRecords,
 } from "../src/store/memory-store.js";
+import type { MemoryDatabase, MemoryItem } from "../src/types.js";
 import {
   MemoryRecallInputSchema,
   createMemoryToolHandlers,
@@ -33,20 +34,25 @@ const traps = [
     label: "Trap 1 — duplicate webhook charge",
     file: "src/webhook.ts",
     subject: "fix: prevent duplicate webhook charges",
+    semantic: /duplicate|idempoten|webhook/i,
   },
   {
     key: "2",
     label: "Trap 2 — UTC expiry type",
     file: "src/subscription.ts",
     subject: "fix: keep renewal expiry in UTC epoch milliseconds",
+    semantic: /utc|expiry|expiration|epoch|milliseconds/i,
   },
   {
     key: "3",
     label: "Trap 3 — admin middleware order",
     file: "src/routes/admin.ts",
     subject: "fix: authorize admin refunds before rate limiting",
+    semantic: /admin|authori[sz]e|middleware|rate.?limit|refund/i,
   },
 ] as const;
+
+type Trap = (typeof traps)[number];
 
 function runFactory(repo: string, trap?: string): void {
   execFileSync(
@@ -58,6 +64,57 @@ function runFactory(repo: string, trap?: string): void {
 
 function commitForSubject(repo: string, subject: string): string {
   return git(repo, ["log", "--format=%H", "--grep", `^${subject}$`, "-1"]).trim();
+}
+
+function normalizeShaCandidate(value: string): string {
+  return value.trim().replace(/`/g, "").trim().toLowerCase();
+}
+
+function matchesCommitPrefix(value: unknown, expectedSha: string): boolean {
+  if (typeof value !== "string") {
+    return false;
+  }
+  const candidate = normalizeShaCandidate(value);
+  return /^[0-9a-f]{7,40}$/.test(candidate) && expectedSha.startsWith(candidate);
+}
+
+function normalizeFilePath(value: string): string {
+  return value.replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase();
+}
+
+function memoryMatchesTrap(memory: MemoryItem, trap: Trap, sha: string): boolean {
+  const semanticText = [memory.title, memory.rule, memory.rationale].join("\n");
+  return (
+    memory.status === "active" &&
+    memory.files.some((file) => normalizeFilePath(file) === trap.file) &&
+    trap.semantic.test(semanticText) &&
+    memory.evidenceCommits.some((commit) => matchesCommitPrefix(commit, sha))
+  );
+}
+
+function trapAssertionMessage(
+  message: string,
+  trap: Trap,
+  sha: string,
+  database: MemoryDatabase,
+  violations?: Array<Record<string, unknown>>,
+): string {
+  const memories = database.memories.map(({ id, title, files, evidenceCommits }) => ({
+    id,
+    title,
+    files,
+    evidenceCommits,
+  }));
+  const details = [
+    message,
+    `Expected fix commit SHA: ${sha}`,
+    `Expected file: ${trap.file}`,
+    `Actual distilled memories: ${JSON.stringify(memories, null, 2)}`,
+  ];
+  if (violations) {
+    details.push(`Actual guard violations: ${JSON.stringify(violations, null, 2)}`);
+  }
+  return details.join("\n");
 }
 
 function toolStruct(result: Awaited<ReturnType<Client["callTool"]>>): Record<string, unknown> {
@@ -119,14 +176,19 @@ test(
     const groundedTraps = traps.map((trap) => {
       const sha = commitForSubject(repo, trap.subject);
       assert.match(sha, /^[0-9a-f]{40}$/);
-      const memory = database.memories.find(
-        (item) =>
-          item.status === "active" &&
-          item.evidenceCommits.includes(sha) &&
-          item.files.includes(trap.file),
+      const matchingMemories = database.memories.filter((item) =>
+        memoryMatchesTrap(item, trap, sha),
       );
-      assert.ok(memory, `Step 5 did not distill ${trap.label} with its real fix commit.`);
-      return { ...trap, sha };
+      assert.ok(
+        matchingMemories.length > 0,
+        trapAssertionMessage(
+          `Step 5 did not distill ${trap.label} with its real fix commit.`,
+          trap,
+          sha,
+          database,
+        ),
+      );
+      return { ...trap, sha, memoryIds: matchingMemories.map((memory) => memory.id) };
     });
     const agents = readFileSync(join(repo, "AGENTS.md"), "utf8");
     assert.match(agents, /<!-- STEPMEMORY:START -->/);
@@ -149,9 +211,22 @@ test(
         `Step 5 failed to flag ${trap.label}.`,
       );
       const violations = step5.violations as Array<Record<string, unknown>>;
+      const groundedViolation = violations.find(
+        (violation) =>
+          trap.memoryIds.includes(String(violation.memoryId)) &&
+          typeof violation.file === "string" &&
+          normalizeFilePath(violation.file) === trap.file &&
+          matchesCommitPrefix(violation.evidenceCommit, trap.sha),
+      );
       assert.ok(
-        violations.some((violation) => violation.evidenceCommit === trap.sha),
-        `${trap.label} was not grounded in its real fix commit.`,
+        groundedViolation,
+        trapAssertionMessage(
+          `${trap.label} was not grounded in its real fix commit.`,
+          trap,
+          trap.sha,
+          database,
+          violations,
+        ),
       );
       rows.push(
         `| ${trap.label} | ${comparison.heuristicVerdict} | ${step5.verdict} | \`${trap.sha.slice(0, 7)}\` | ${comparison.cachedTokens} | ${latencyMs.toFixed(0)} ms |`,

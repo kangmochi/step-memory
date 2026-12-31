@@ -228,6 +228,22 @@ export function listGitCommitShas(projectPath: string): string[] {
     .filter((sha) => /^[0-9a-f]{40}$/i.test(sha));
 }
 
+export function resolveCommitSha(value: string, allowed: readonly string[]): string | null {
+  const candidate = value.trim().replace(/`/g, "").trim().toLowerCase();
+  if (!/^[0-9a-f]{7,40}$/.test(candidate)) {
+    return null;
+  }
+  const normalizedAllowed = [
+    ...new Set(allowed.map((sha) => sha.trim().replace(/`/g, "").trim().toLowerCase())),
+  ].filter((sha) => /^[0-9a-f]{7,40}$/.test(sha));
+  const exact = normalizedAllowed.find((sha) => sha === candidate);
+  if (exact) {
+    return exact;
+  }
+  const matches = normalizedAllowed.filter((sha) => sha.startsWith(candidate));
+  return matches.length === 1 ? (matches[0] ?? null) : null;
+}
+
 export function extractGitHistory(
   projectPath: string,
   options: GitHistoryOptions = {},

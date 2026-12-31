@@ -181,6 +181,58 @@ test("memory_sync reports a clean missing-key error without calling Step 5", asy
   assert.equal(called, false);
 });
 
+test("memory_sync canonicalizes short, backticked, and uppercase commit citations", async (t) => {
+  const { repo, sha } = createRepo(t);
+  let capturedHistory = "";
+  const step5 = mockStep5({
+    distillMemories: async (source) => {
+      capturedHistory = typeof source === "string" ? source : (source.gitHistory ?? "");
+      return llmResult<DistillMemoryResponse>({
+        summary: "Recorded a durable invariant.",
+        memories: [
+          {
+            title: "Keep the value stable",
+            category: "invariant",
+            severity: "high",
+            rule: "Do not change the exported value without a migration.",
+            rationale: "Consumers depend on the value.",
+            files: ["src/app.ts"],
+            symbols: ["value"],
+            evidence_commits: [
+              sha.slice(0, 7),
+              `\`${sha.slice(0, 12)}\``,
+              sha.toUpperCase(),
+              sha,
+              "abc123",
+              "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+            ],
+            evidence_sessions: [],
+            anti_patterns: ["silent-value-change"],
+          },
+        ],
+      });
+    },
+  });
+  const handlers = createMemoryToolHandlers({
+    config: { apiKey: API_KEY, baseUrl: "https://example.invalid/v1", model: "step-5" },
+    step5,
+    now: () => NOW,
+    extractSessions: () => [],
+    countSessions: () => 0,
+  });
+
+  const output = structured<{ citations: Array<{ evidenceCommits: string[] }> }>(
+    await handlers.memorySync(
+      MemorySyncInputSchema.parse({ projectPath: repo, includeSessions: false }),
+    ),
+  );
+  assert.deepEqual(output.citations[0]?.evidenceCommits, [sha]);
+  assert.deepEqual(loadMemoryDatabase(repo)?.memories[0]?.evidenceCommits, [sha]);
+  assert.match(capturedHistory, new RegExp(`Full commit SHA: ${sha}`));
+  assert.match(capturedHistory, /Subject: chore: baseline/);
+  assert.match(capturedHistory, /Diff:\n/);
+});
+
 test("memory_record manually persists a memory and updates AGENTS.md", async (t) => {
   const project = makeTempDirectory(t, "stepmemory-tools-record-");
   const handlers = createMemoryToolHandlers({
@@ -216,7 +268,7 @@ test("memory_record manually persists a memory and updates AGENTS.md", async (t)
 test("memory_recall uses Step 5 when configured and falls back locally without a key", async (t) => {
   const project = makeTempDirectory(t, "stepmemory-tools-recall-");
   const database = createMemoryDatabase(project, "project", NOW);
-  database.memories.push(makeMemory());
+  database.memories.push(makeMemory({ evidenceCommits: ["abc1234"] }));
   saveMemoryDatabase(project, database);
   let recallCalls = 0;
   const step5 = mockStep5({
@@ -231,7 +283,7 @@ test("memory_recall uses Step 5 when configured and falls back locally without a
               severity: "high",
               title: "Use atomic writes",
               guidance: "Write to a temporary file before rename.",
-              evidence_commit: "abc123",
+              evidence_commit: "abc1234",
               files: ["src/store/memory-store.ts"],
             },
           ],
@@ -399,6 +451,65 @@ test("memory_check step5 mode grounds violations and supports BLOCK to PASS rete
   assert.equal(passed.violations.length, 0);
   assert.equal(calls, 2);
   assert.equal(loadRunRecords(repo).length, 2);
+});
+
+test("memory_check canonicalizes short, backticked, and uppercase evidence citations", async (t) => {
+  const { repo, sha } = createRepo(t, "src/store.ts");
+  const database = createMemoryDatabase(repo, "repo", NOW);
+  database.memories.push(
+    makeMemory({
+      files: ["src/store.ts"],
+      symbols: ["value"],
+      evidenceCommits: [sha],
+      antiPatterns: [],
+    }),
+  );
+  saveMemoryDatabase(repo, database);
+  writeFileSync(join(repo, "src", "store.ts"), "export const changed = 2;\n");
+  const citations = [
+    sha.slice(0, 7),
+    `\`${sha.slice(0, 12)}\``,
+    sha.toUpperCase(),
+    "abc123",
+    "deadbeef",
+  ];
+  const step5 = mockStep5({
+    checkRegression: async () =>
+      llmResult<RegressionGuardResponse>({
+        verdict: "BLOCK",
+        summary: "Protected export was removed.",
+        checked_files: ["src/store.ts"],
+        violations: citations.map((evidenceCommit) => ({
+          memory_id: "MEM-001",
+          severity: "high",
+          file: "src/store.ts",
+          diff_excerpt: "-export const value = 1;",
+          violated_rule: "Do not remove the protected export.",
+          evidence_commit: evidenceCommit,
+          reason: "The protected export was deleted.",
+          suggested_fix: "Restore the value export.",
+        })),
+      }),
+  });
+  const handlers = createMemoryToolHandlers({
+    config: { apiKey: API_KEY, baseUrl: "https://example.invalid/v1", model: "step-5" },
+    step5,
+    now: () => NOW,
+    extractSessions: () => [],
+    countSessions: () => 0,
+  });
+
+  const blocked = structured<{
+    verdict: string;
+    violations: Array<{ evidenceCommit: string }>;
+    ungroundedReferences: unknown[];
+  }>(await handlers.memoryCheck(MemoryCheckInputSchema.parse({ projectPath: repo, mode: "step5" })));
+  assert.equal(blocked.verdict, "BLOCK");
+  assert.deepEqual(
+    blocked.violations.map((violation) => violation.evidenceCommit),
+    [sha, sha, sha],
+  );
+  assert.equal(blocked.ungroundedReferences.length, 2);
 });
 
 test("memory_check heuristic and compare modes show the baseline limitation", async (t) => {
