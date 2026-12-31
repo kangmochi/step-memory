@@ -222,6 +222,24 @@ function formatSessions(sessions: SessionExcerpt[]): string {
     .join("\n\n");
 }
 
+function citationBackedMemoryIds(database: MemoryDatabase): string[] {
+  return database.memories
+    .filter((memory) => memory.status === "active" && memory.evidenceCommits.length > 0)
+    .map(
+      (memory) =>
+        `${memory.id} (${memory.evidenceCommits.map((sha) => sha.slice(0, 7)).join(", ")})`,
+    );
+}
+
+function syncSummaryLines(database: MemoryDatabase, agentsMdUpdated: boolean): string[] {
+  const citationIds = citationBackedMemoryIds(database);
+  return [
+    `Total memories: ${database.memories.length}`,
+    `Citation-backed memory IDs: ${citationIds.length > 0 ? citationIds.join(", ") : "none"}`,
+    `AGENTS.md updated: ${agentsMdUpdated ? "yes" : "no"}`,
+  ];
+}
+
 function runRecord(
   kind: string,
   timestamp: string,
@@ -435,8 +453,9 @@ export function createMemoryToolHandlers(dependencies: ToolDependencies): Memory
           );
 
       if (commits.length === 0 && sessions.length === 0 && !input.forceFull) {
+        const citationIds = citationBackedMemoryIds(database);
         return result(
-          `## StepMemory sync\n\nAlready up to date at \`${gitInfo.headCommit}\`.`,
+          `## StepMemory sync\n\nAlready up to date at \`${gitInfo.headCommit}\`.\n\n${syncSummaryLines(database, false).join("\n")}`,
           {
             status: "up-to-date",
             projectPath: path,
@@ -444,6 +463,8 @@ export function createMemoryToolHandlers(dependencies: ToolDependencies): Memory
             newCommits: 0,
             newSessions: 0,
             totalMemories: database.memories.length,
+            citationBackedMemoryIds: citationIds,
+            agentsMdUpdated: false,
           },
         );
       }
@@ -524,8 +545,9 @@ export function createMemoryToolHandlers(dependencies: ToolDependencies): Memory
         evidenceCommits: memory.evidenceCommits,
       }));
       const summary = `Synced ${commits.length} commit${commits.length === 1 ? "" : "s"} and ${sessions.length} session${sessions.length === 1 ? "" : "s"}; added ${added.length} memor${added.length === 1 ? "y" : "ies"} and updated ${updated.length}.`;
+      const citationIds = citationBackedMemoryIds(database);
       return result(
-        `## StepMemory sync\n\n${summary}\n\nCached tokens: ${step5.usage.cachedTokens}. Estimated savings: $${step5.savedCostUsd.toFixed(6)}.`,
+        `## StepMemory sync\n\n${summary}\n\n${syncSummaryLines(database, agentsMdUpdated).join("\n")}\n\nCached tokens: ${step5.usage.cachedTokens}. Estimated savings: $${step5.savedCostUsd.toFixed(6)}.`,
         {
           status: "synced",
           projectPath: path,
@@ -535,6 +557,7 @@ export function createMemoryToolHandlers(dependencies: ToolDependencies): Memory
           memoriesAdded: added.length,
           memoriesUpdated: updated.length,
           totalMemories: merged.length,
+          citationBackedMemoryIds: citationIds,
           lastSyncedCommit: database.lastSyncedCommit,
           citations,
           usage: step5.usage,

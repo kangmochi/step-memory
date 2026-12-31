@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -179,4 +179,21 @@ test("all demo trap modes produce exact expected diffs and reset cleanly", (t) =
     assert.equal(git(repo, ["status", "--porcelain"]).trim(), "");
     assert.equal(git(repo, ["diff", "--no-ext-diff", "--unified=3"]), "");
   }
+});
+
+test("demo trap ignores uncommitted AGENTS.md and .stepmemory changes", (t) => {
+  const repo = join(makeTempDirectory(t, "stepmemory-demo-synced-"), "billing-app");
+  runFactory(repo);
+  writeFileSync(
+    join(repo, "AGENTS.md"),
+    `${readFileSync(join(repo, "AGENTS.md"), "utf8")}\n- Synced by StepMemory.\n`,
+  );
+  mkdirSync(join(repo, ".stepmemory"), { recursive: true });
+  writeFileSync(join(repo, ".stepmemory", "memory.json"), "{}\n");
+
+  runFactory(repo, "1");
+
+  assert.match(git(repo, ["diff", "--", "src/webhook.ts"]), /processedEventIds/);
+  assert.equal(readFileSync(join(repo, ".stepmemory", "memory.json"), "utf8"), "{}\n");
+  assert.match(readFileSync(join(repo, "AGENTS.md"), "utf8"), /Synced by StepMemory/);
 });

@@ -571,7 +571,14 @@ export function applyDemoTrap(targetDir, trap) {
     git(target, ["clean", "-fd"]);
     return target;
   }
-  if (git(target, ["status", "--porcelain"]).trim() !== "") {
+  const dirtyPaths = git(target, ["status", "--porcelain", "--untracked-files=all"])
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .filter((line) => {
+      const path = line.slice(3).trim();
+      return path !== "AGENTS.md" && path !== ".stepmemory" && !path.startsWith(".stepmemory/");
+    });
+  if (dirtyPaths.length > 0) {
     throw new Error("Demo working tree must be clean before applying a trap. Use --apply-trap=reset.");
   }
 

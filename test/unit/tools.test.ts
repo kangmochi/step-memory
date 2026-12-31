@@ -122,15 +122,22 @@ test("memory_sync grounds citations, persists memories, syncs AGENTS.md, and is 
     countSessions: () => 0,
   });
 
+  const firstResult = await handlers.memorySync(MemorySyncInputSchema.parse({ projectPath: repo }));
   const first = structured<{
     status: string;
     memoriesAdded: number;
     citations: Array<{ evidenceCommits: string[] }>;
     cachedTokens: number;
-  }>(await handlers.memorySync(MemorySyncInputSchema.parse({ projectPath: repo })));
+    totalMemories: number;
+    citationBackedMemoryIds: string[];
+    agentsMdUpdated: boolean;
+  }>(firstResult);
   assert.equal(first.status, "synced");
   assert.equal(first.memoriesAdded, 1);
   assert.deepEqual(first.citations[0]?.evidenceCommits, [sha]);
+  assert.equal(first.totalMemories, 1);
+  assert.deepEqual(first.citationBackedMemoryIds, [`MEM-001 (${sha.slice(0, 7)})`]);
+  assert.equal(first.agentsMdUpdated, true);
   assert.equal(first.cachedTokens, 400);
   assert.equal(distillCalls, 1);
   assert.equal(loadMemoryDatabase(repo)?.memories[0]?.evidenceCommits[0], sha);
@@ -138,15 +145,30 @@ test("memory_sync grounds citations, persists memories, syncs AGENTS.md, and is 
   assert.match(readFileSync(join(repo, "AGENTS.md"), "utf8"), /STEPMEMORY:START/);
   assert.equal(loadRunRecords(repo).length, 1);
 
-  const second = structured<{ status: string; newCommits: number; newSessions: number }>(
-    await handlers.memorySync(
-      MemorySyncInputSchema.parse({ projectPath: repo }),
-    ),
+  const secondResult = await handlers.memorySync(
+    MemorySyncInputSchema.parse({ projectPath: repo }),
   );
+  const second = structured<{
+    status: string;
+    newCommits: number;
+    newSessions: number;
+    totalMemories: number;
+    citationBackedMemoryIds: string[];
+    agentsMdUpdated: boolean;
+  }>(secondResult);
   assert.equal(second.status, "up-to-date");
   assert.equal(second.newCommits, 0);
   assert.equal(second.newSessions, 0);
+  assert.equal(second.totalMemories, 1);
+  assert.deepEqual(second.citationBackedMemoryIds, [`MEM-001 (${sha.slice(0, 7)})`]);
+  assert.equal(second.agentsMdUpdated, false);
   assert.equal(distillCalls, 1);
+  for (const response of [firstResult, secondResult]) {
+    const markdown = response.content[0]?.type === "text" ? response.content[0].text : "";
+    assert.match(markdown, /Total memories: 1/);
+    assert.match(markdown, new RegExp(`Citation-backed memory IDs: MEM-001 \\(${sha.slice(0, 7)}\\)`));
+    assert.match(markdown, /AGENTS.md updated: (?:yes|no)/);
+  }
 
   const forced = structured<{ status: string; newCommits: number }>(
     await handlers.memorySync(

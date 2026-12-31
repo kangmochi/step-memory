@@ -39,6 +39,7 @@ function embeddedData(html: string): {
 
 test("dashboard HTML is self-contained and includes interactive controls", (t) => {
   const project = makeTempDirectory(t, "stepmemory-html-self-contained-");
+  const commit = `92466df${"a".repeat(33)}`;
   const database = makeDatabase(
     [
       makeMemory({
@@ -48,7 +49,7 @@ test("dashboard HTML is self-contained and includes interactive controls", (t) =
         rationale: "Prevents partial state.",
         files: ["src/store/memory-store.ts"],
         symbols: ["saveMemoryDatabase"],
-        evidenceCommits: ["abc123def456"],
+        evidenceCommits: [commit],
       }),
     ],
     project,
@@ -62,13 +63,33 @@ test("dashboard HTML is self-contained and includes interactive controls", (t) =
   assert.match(html, /<style>/);
   assert.match(html, /<script type="application\/json" id="stepmemory-data">/);
   assert.doesNotMatch(html, /<(?:script|link)\b[^>]*(?:src|href)\s*=\s*["']https?:\/\//i);
-  assert.doesNotMatch(html, /url\s*\(/i);
+  assert.doesNotMatch(html, /url\(\s*["']?https?:\/\//i);
+  assert.doesNotMatch(html, /https?:\/\//i);
+  assert.doesNotMatch(html, /@import/i);
+  assert.match(html, /--wave-lines:\s*url\("data:image\/svg\+xml,/);
+  assert.match(html, /--wave-pitch:\s*14px/);
+  assert.match(html, /--gradient-low-tide:\s*linear-gradient\([^;]*#C8D5C7 0%, #86B1AC 25%, #3E767E 50%, #173C4A 75%, #0A1A24 100%\)/i);
+  for (const color of ["#0A1A24", "#173C4A", "#3E767E", "#86B1AC", "#C8D5C7"]) {
+    assert.ok(html.includes(color), `Missing Low tide palette color ${color}.`);
+  }
+  assert.match(html, /\.kpi-grid > \*, \.memory-grid > \* \{[^}]*min-width:\s*0;[^}]*overflow:\s*hidden/);
+  assert.match(html, /\.pill-row, \.chip-row \{[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap;[^}]*gap:\s*6px;[^}]*max-width:\s*100%/);
+  assert.match(html, /\.file-chip, \.commit-chip, \.symbol-chip, \.anti-pattern-chip \{[^}]*max-width:\s*100%;[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;[^}]*word-break:\s*break-word/);
+  assert.match(html, /\.status-active \{[^}]*background:\s*var\(--green-soft\);[^}]*color:\s*var\(--green\)/);
   assert.match(html, /id="theme-toggle"/);
   assert.match(html, /id="memory-search"/);
   assert.match(html, /data-filter="category"/);
   assert.match(html, /data-filter="severity"/);
   assert.match(html, /StepMemory — Zero-Hook Engineering Memory powered by Step 5 · Ready for StepPage/);
-  assert.match(html, /data-search="[^"]*use atomic writes[^"]*savememorydatabase[^"]*abc123def456/);
+  assert.match(html, new RegExp(`data-search="[^"]*use atomic writes[^"]*savememorydatabase[^"]*${commit}`));
+  const searchAttribute = /data-search="([^"]*)"/.exec(html)?.[1] ?? "";
+  assert.ok(searchAttribute.includes(commit), "Search should match full commit SHAs.");
+  assert.ok(searchAttribute.includes(commit.slice(0, 7)), "Search should match short commit SHAs.");
+  assert.ok(
+    html.includes(`<code class="commit-chip" title="${commit}">92466df</code>`),
+    "Commit chips should display a 7-character SHA with the full SHA tooltip.",
+  );
+  assert.match(html, /class="pill status-pill status-active"/);
 
   const data = embeddedData(html);
   assert.equal(data.database.memories.length, 1);

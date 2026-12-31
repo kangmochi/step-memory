@@ -42,12 +42,19 @@ The local engine remains useful without Step 5: deterministic ranking, removed-l
 
 ## Step Code plugin installation
 
-Run these two commands in Step Code:
+### Step Code CLI
 
 ```text
 /plugin marketplace add kangmochi/step-memory
 /plugin install step-memory
 ```
+
+### Step Code Desktop
+
+1. Run `npm run package:zip` from the repository root.
+2. Open `Settings > Plugins` (or `Extensions`) → `+ New`.
+3. Select the generated `step-memory.zip`.
+4. Verify `StepMemory` shows `Connected and available · 6 tools` under `Settings > Connectors`.
 
 The plugin ships a prebuilt, self-contained ESM server at `plugins/step-memory/server/dist/index.mjs`, so `/plugin install` does not require `npm install`.
 
@@ -97,6 +104,12 @@ StepMemory also accepts `STEPFUN_API_KEY` and `STEP_API_KEY`, plus `STEPFUN_BASE
 | `memory_record` | Manually record a durable decision, invariant, postmortem, or gotcha. |
 | `memory_export_report` | Write the self-contained interactive HTML dashboard. |
 | `memory_status` | Plugin, Git, memory, session, cache savings, `AGENTS.md`, and optional API diagnostics. |
+
+## Dashboard & report
+
+`memory_export_report` generates a self-contained interactive Project Brain dashboard with the Low tide wave-lines theme, searchable memories, KPI cards, and a guard/sync timeline. It can run offline or be published directly to StepPage.
+
+[View the live StepPage dashboard](https://bright-harbor-69ef.page.stepcloud.ai/)
 
 ## What Step 5 does
 
