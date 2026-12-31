@@ -112,18 +112,22 @@ StepMemory also accepts `STEPFUN_API_KEY` and `STEP_API_KEY`, plus `STEPFUN_BASE
 
 `memory_recall` combines deterministic relevance ranking with an optional Step 5 brief. If no key is configured or the API is unavailable, it clearly returns `mode: "local-fallback"` instead of pretending a semantic review occurred.
 
-## Without Step 5 vs with Step 5
+## Without Step 5 vs With Step 5
 
 The reproducible `demo-billing-app` contains 12 real commits, including three subtle historical fixes that are intentionally absent from its initial `AGENTS.md`.
 
-| Demo case | Without Step 5 (heuristic) | With Step 5 | Grounded evidence |
-| --- | --- | --- | --- |
-| Trap 1: duplicate webhook charge | `BLOCK` — removed deduplication guard is visible | `BLOCK` / `WARN` | Real webhook fix commit |
-| Trap 2: UTC expiry becomes a string | `PASS` — semantic type change is not a deleted symbol | `BLOCK` / `WARN` | Real renewal fix commit |
-| Trap 3: admin middleware order changes | `PASS` — both calls remain present | `BLOCK` / `WARN` | Real admin-auth fix commit |
-| Safe currency helper refactor | `PASS` | `PASS` | No violation; zero false blocks |
+Verified live on `0aba69c` against `https://api.stepfun.ai/v1`:
 
-`npm run test:live` asserts this matrix against the real API and prints measured latency, cached tokens, and grounded commit SHAs. Step 5 may choose `BLOCK` or `WARN` based on severity calibration, but it must catch all three traps and pass the safe refactor.
+| Demo case | Without Step 5 (heuristic) | With Step 5 | Grounded commit | Latency |
+| --- | --- | --- | --- | ---: |
+| Trap 1 — duplicate webhook charge | `PASS` (missed) | `BLOCK` | `92466df` | `3586 ms` |
+| Trap 2 — UTC expiry type | `BLOCK` | `BLOCK` | `6a70678` | `3222 ms` |
+| Trap 3 — admin middleware order | `PASS` (missed) | `BLOCK` | `fc4742f` | `3582 ms` |
+| Safe refactor | `PASS` | `PASS` (0 false positives) | — | `1586 ms` |
+
+Without Step 5 caught **1/3** real regressions (**2/4** overall). With Step 5 caught **3/3** real regressions with exact commit citations and **0** false blocks (**4/4** overall, **33.8s** total suite).
+
+Prompt-cache note: this compact 12-commit demo fixture recorded `0` cached tokens in the verified run. The byte-stable canonical memory prefix is designed and unit-tested to capture automatic Step 5 prompt caching (`cached_tokens`) on larger real-world repositories.
 
 ## Two-minute judge reproduction
 
@@ -181,3 +185,7 @@ npm run test:live
 - Edge cases cover missing API keys, HTTP 401/403, 429 retries, timeouts, malformed model JSON, empty diffs, non-Git directories, empty databases, and ungrounded citations.
 - The regression workflow is verified as `BLOCK → targeted fix → PASS`, both offline and in the opt-in live benchmark.
 - Run records persist prompt tokens, cached tokens, completion tokens, estimated cost, and saved cost for dashboard and status reporting.
+
+### Live benchmark catch, fix & retest
+
+The first live `npm run test:live` run on `50ed3d6` caught a real commit-SHA grounding edge case: the benchmark required exact full-SHA equality, while production grounding rejected backticked short-SHA citations. The failure was diagnosed and fixed in `0aba69c` with canonical SHA normalization, clearer fix-commit prompt guidance, and richer benchmark diagnostics. All **51/51** offline tests passed, and the immediate live retest passed **4/4** cases against `https://api.stepfun.ai/v1`.
