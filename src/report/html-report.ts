@@ -1,5 +1,13 @@
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import {
+  lstatSync,
+  mkdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { randomUUID } from "node:crypto";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { getGitInfo } from "../ingest/git.js";
 import { resolveConfig } from "../config.js";
 import type {
@@ -107,6 +115,43 @@ function serializeJsonForHtml(value: unknown): string {
     .replace(/>/g, "\\u003e")
     .replace(/\u2028/g, "\\u2028")
     .replace(/\u2029/g, "\\u2029");
+}
+
+function isStrictlyInside(root: string, candidate: string): boolean {
+  const rel = relative(root, candidate);
+  return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+
+function assertNoSymlinkComponents(root: string, target: string, label: string): void {
+  const rel = relative(root, target);
+  let current = root;
+  for (const segment of rel.split(sep).filter(Boolean)) {
+    current = join(current, segment);
+    try {
+      if (lstatSync(current).isSymbolicLink()) {
+        throw new Error(`${label} must not contain symlink or reparse-point components.`);
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        break;
+      }
+      throw error;
+    }
+  }
+}
+
+function atomicWrite(filePath: string, content: string): void {
+  const temporaryPath = join(
+    dirname(filePath),
+    `.${basename(filePath)}.${process.pid}.${randomUUID()}.tmp`,
+  );
+  try {
+    writeFileSync(temporaryPath, content, { encoding: "utf8", flag: "wx" });
+    renameSync(temporaryPath, filePath);
+  } catch (error) {
+    rmSync(temporaryPath, { force: true });
+    throw error;
+  }
 }
 
 function formatNumber(value: number): string {
@@ -501,13 +546,55 @@ interface DashboardData {
   generatedAt: string;
 }
 
+function publicDashboardData(data: DashboardData): Record<string, unknown> {
+  return {
+    database: {
+      schemaVersion: data.database.schemaVersion,
+      repoName: data.database.repoName,
+      lastSyncedCommit: data.database.lastSyncedCommit,
+      lastSyncedSessionTs: data.database.lastSyncedSessionTs,
+      updatedAt: data.database.updatedAt,
+      memories: data.database.memories.map((memory) => ({
+        id: memory.id,
+        category: memory.category,
+        severity: memory.severity,
+        title: memory.title,
+        rule: memory.rule,
+        rationale: memory.rationale,
+        files: memory.files,
+        symbols: memory.symbols,
+        evidenceCommits: memory.evidenceCommits,
+        antiPatterns: memory.antiPatterns,
+        status: memory.status,
+        createdAt: memory.createdAt,
+        updatedAt: memory.updatedAt,
+      })),
+    },
+    runs: data.runs.map((run) => ({
+      kind: run.kind,
+      timestamp: run.timestamp,
+      verdict: run.verdict,
+      violationCount: run.violationCount,
+      promptTokens: run.promptTokens,
+      cachedTokens: run.cachedTokens,
+      completionTokens: run.completionTokens,
+      estimatedCostUsd: run.estimatedCostUsd,
+      savedCostUsd: run.savedCostUsd,
+    })),
+    metrics: data.metrics,
+    branch: data.branch,
+    model: data.model,
+    generatedAt: data.generatedAt,
+  };
+}
+
 function renderDashboard(data: DashboardData): string {
   const { database, runs, metrics, branch, model, generatedAt } = data;
   const sortedRuns = [...runs].sort((a, b) => b.timestamp.localeCompare(a.timestamp));
   const shortSha = database.lastSyncedCommit?.slice(0, 7) ?? "not synced";
   const memoryCards = database.memories.map(renderMemoryCard).join("\n");
   const runRows = sortedRuns.map(renderRunRow).join("\n");
-  const embeddedData = serializeJsonForHtml(data);
+  const embeddedData = serializeJsonForHtml(publicDashboardData(data));
 
   return `<!doctype html>
 <html lang="en" data-theme="dark">
@@ -607,11 +694,21 @@ export function generateHtmlReport(
   runs: RunRecord[],
   outputDir?: string,
 ): HtmlReportResult {
+  const root = realpathSync(resolve(projectPath));
   const reportDirectory = outputDir
-    ? resolve(projectPath, outputDir)
-    : join(resolve(projectPath), ".stepmemory", "report");
+    ? resolve(root, outputDir)
+    : join(root, ".stepmemory", "report");
+  if (!isStrictlyInside(root, reportDirectory)) {
+    throw new Error("Report outputDir must stay strictly inside the project root.");
+  }
+  assertNoSymlinkComponents(root, reportDirectory, "Report outputDir");
   const reportPath = join(reportDirectory, "index.html");
   mkdirSync(reportDirectory, { recursive: true });
+  assertNoSymlinkComponents(root, reportDirectory, "Report outputDir");
+  assertNoSymlinkComponents(root, reportPath, "Report index.html");
+  if (!isStrictlyInside(root, realpathSync(reportDirectory))) {
+    throw new Error("Report outputDir resolves outside the project root.");
+  }
 
   let branch: string | null = null;
   try {
@@ -627,7 +724,7 @@ export function generateHtmlReport(
     model: resolveConfig().model,
     generatedAt: new Date().toISOString(),
   };
-  writeFileSync(reportPath, renderDashboard(data), "utf8");
+  atomicWrite(reportPath, renderDashboard(data));
   return {
     reportPath,
     memoryCount: database.memories.length,

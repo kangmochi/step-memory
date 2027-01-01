@@ -206,10 +206,7 @@ test(
       const latencyMs = performance.now() - startedAt;
       const step5 = comparison.step5 as Record<string, unknown> | null;
       assert.ok(step5, `Step 5 did not return a report for ${trap.label}.`);
-      assert.ok(
-        step5.verdict === "BLOCK" || step5.verdict === "WARN",
-        `Step 5 failed to flag ${trap.label}.`,
-      );
+      assert.equal(step5.verdict, "BLOCK", `Step 5 failed to block ${trap.label}.`);
       const violations = step5.violations as Array<Record<string, unknown>>;
       const groundedViolation = violations.find(
         (violation) =>

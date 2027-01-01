@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import {
@@ -79,4 +79,16 @@ test("syncAgentsMd rejects malformed managed markers", (t) => {
   const project = makeTempDirectory(t, "stepmemory-agents-malformed-");
   writeFileSync(join(project, "AGENTS.md"), `${STEPMEMORY_START}\nmissing end`, "utf8");
   assert.throws(() => syncAgentsMd(project, makeDatabase([])), /malformed/);
+});
+
+test("syncAgentsMd rejects symlink or reparse-point targets", (t) => {
+  const project = makeTempDirectory(t, "stepmemory-agents-symlink-");
+  const outside = makeTempDirectory(t, "stepmemory-agents-symlink-target-");
+  mkdirSync(outside, { recursive: true });
+  symlinkSync(
+    outside,
+    join(project, "AGENTS.md"),
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  assert.throws(() => syncAgentsMd(project, makeDatabase([])), /symlink|reparse-point/);
 });

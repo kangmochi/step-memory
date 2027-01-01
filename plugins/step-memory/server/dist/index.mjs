@@ -3940,50 +3940,50 @@ var require_fast_uri = __commonJS({
       schemelessOptions.skipEscape = true;
       return serialize(resolved, schemelessOptions);
     }
-    function resolveComponent(base, relative2, options, skipNormalization) {
+    function resolveComponent(base, relative3, options, skipNormalization) {
       const target = {};
       if (!skipNormalization) {
         base = parse3(serialize(base, options), options);
-        relative2 = parse3(serialize(relative2, options), options);
+        relative3 = parse3(serialize(relative3, options), options);
       }
       options = options || {};
-      if (!options.tolerant && relative2.scheme) {
-        target.scheme = relative2.scheme;
-        target.userinfo = relative2.userinfo;
-        target.host = relative2.host;
-        target.port = relative2.port;
-        target.path = removeDotSegments(relative2.path || "");
-        target.query = relative2.query;
+      if (!options.tolerant && relative3.scheme) {
+        target.scheme = relative3.scheme;
+        target.userinfo = relative3.userinfo;
+        target.host = relative3.host;
+        target.port = relative3.port;
+        target.path = removeDotSegments(relative3.path || "");
+        target.query = relative3.query;
       } else {
-        if (relative2.userinfo !== void 0 || relative2.host !== void 0 || relative2.port !== void 0) {
-          target.userinfo = relative2.userinfo;
-          target.host = relative2.host;
-          target.port = relative2.port;
-          target.path = removeDotSegments(relative2.path || "");
-          target.query = relative2.query;
+        if (relative3.userinfo !== void 0 || relative3.host !== void 0 || relative3.port !== void 0) {
+          target.userinfo = relative3.userinfo;
+          target.host = relative3.host;
+          target.port = relative3.port;
+          target.path = removeDotSegments(relative3.path || "");
+          target.query = relative3.query;
         } else {
-          if (!relative2.path) {
+          if (!relative3.path) {
             target.path = base.path;
-            if (relative2.query !== void 0) {
-              target.query = relative2.query;
+            if (relative3.query !== void 0) {
+              target.query = relative3.query;
             } else {
               target.query = base.query;
             }
           } else {
-            if (relative2.path[0] === "/") {
-              target.path = removeDotSegments(relative2.path);
+            if (relative3.path[0] === "/") {
+              target.path = removeDotSegments(relative3.path);
             } else {
               const baseHasAuthority = base.userinfo !== void 0 || base.host !== void 0 || base.port !== void 0;
               if (baseHasAuthority && !base.path) {
-                target.path = "/" + relative2.path;
+                target.path = "/" + relative3.path;
               } else if (!base.path) {
-                target.path = relative2.path;
+                target.path = relative3.path;
               } else {
-                target.path = base.path.slice(0, base.path.lastIndexOf("/") + 1) + relative2.path;
+                target.path = base.path.slice(0, base.path.lastIndexOf("/") + 1) + relative3.path;
               }
               target.path = base.scheme === void 0 && !baseHasAuthority && target.path[0] !== "/" ? removeDotSegmentsRelative(target.path) : removeDotSegments(target.path);
             }
-            target.query = relative2.query;
+            target.query = relative3.query;
           }
           target.userinfo = base.userinfo;
           target.host = base.host;
@@ -3991,7 +3991,7 @@ var require_fast_uri = __commonJS({
         }
         target.scheme = base.scheme;
       }
-      target.fragment = relative2.fragment;
+      target.fragment = relative3.fragment;
       return target;
     }
     function equal(uriA, uriB, options) {
@@ -36768,6 +36768,7 @@ function resolveConfig(env = process.env) {
 // src/store/memory-store.ts
 import {
   appendFileSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   renameSync,
@@ -36863,6 +36864,25 @@ function memoryIdNumber(id) {
 function compareMemoryIds(a, b) {
   return memoryIdNumber(a) - memoryIdNumber(b) || compareText(a, b);
 }
+function assertNotSymlink(path, label) {
+  try {
+    if (lstatSync(path).isSymbolicLink()) {
+      throw new Error(`${label} must not be a symlink or reparse point.`);
+    }
+  } catch (error62) {
+    if (error62.code !== "ENOENT") {
+      throw error62;
+    }
+  }
+}
+function assertMemoryPathsSafe(paths, includeRuns = false) {
+  assertNotSymlink(paths.directory, ".stepmemory");
+  assertNotSymlink(paths.database, "memory.json");
+  assertNotSymlink(paths.temporaryDatabase, "memory.json temporary file");
+  if (includeRuns) {
+    assertNotSymlink(paths.runs, "runs.jsonl");
+  }
+}
 function uniqueSorted(values) {
   return [...new Set(values)].sort(compareText);
 }
@@ -36920,7 +36940,9 @@ function createMemoryDatabase(projectPath2, repoName, now = (/* @__PURE__ */ new
   });
 }
 function loadMemoryDatabase(projectPath2) {
-  const { database } = getMemoryPaths(projectPath2);
+  const paths = getMemoryPaths(projectPath2);
+  assertMemoryPathsSafe(paths);
+  const { database } = paths;
   let text;
   try {
     text = readFileSync(database, "utf8");
@@ -36935,7 +36957,9 @@ function loadMemoryDatabase(projectPath2) {
 function saveMemoryDatabase(projectPath2, database) {
   const validated = MemoryDatabaseSchema.parse(database);
   const paths = getMemoryPaths(projectPath2);
+  assertMemoryPathsSafe(paths);
   mkdirSync(paths.directory, { recursive: true });
+  assertMemoryPathsSafe(paths);
   writeFileSync(paths.temporaryDatabase, `${JSON.stringify(validated, null, 2)}
 `, "utf8");
   renameSync(paths.temporaryDatabase, paths.database);
@@ -36943,12 +36967,16 @@ function saveMemoryDatabase(projectPath2, database) {
 function appendRunRecord(projectPath2, record2) {
   const validated = RunRecordSchema.parse(record2);
   const paths = getMemoryPaths(projectPath2);
+  assertMemoryPathsSafe(paths, true);
   mkdirSync(paths.directory, { recursive: true });
+  assertMemoryPathsSafe(paths, true);
   appendFileSync(paths.runs, `${JSON.stringify(validated)}
 `, "utf8");
 }
 function loadRunRecords(projectPath2) {
-  const { runs } = getMemoryPaths(projectPath2);
+  const paths = getMemoryPaths(projectPath2);
+  assertMemoryPathsSafe(paths, true);
+  const { runs } = paths;
   let text;
   try {
     text = readFileSync(runs, "utf8");
@@ -37018,7 +37046,7 @@ function documentTerms(memory) {
 }
 function fileMatchScore(memoryFile, requestedFiles) {
   const candidate = normalizePath(memoryFile);
-  const basename4 = candidate.split("/").pop() ?? candidate;
+  const basename5 = candidate.split("/").pop() ?? candidate;
   let best = 0;
   for (const requested of requestedFiles) {
     const target = normalizePath(requested);
@@ -37027,7 +37055,7 @@ function fileMatchScore(memoryFile, requestedFiles) {
       best = Math.max(best, 60);
     } else if (candidate.endsWith(`/${target}`)) {
       best = Math.max(best, 45);
-    } else if (basename4 === targetBasename) {
+    } else if (basename5 === targetBasename) {
       best = Math.max(best, 35);
     } else if (candidate.includes(target) || target.includes(candidate)) {
       best = Math.max(best, 20);
@@ -37360,6 +37388,17 @@ var Step5Client = class {
   async fetchWithTimeout(url2, apiKey, payload) {
     const controller = new AbortController();
     let timeout;
+    let receivedResponse = false;
+    let cleanedUp = false;
+    const cleanup = () => {
+      if (cleanedUp) {
+        return;
+      }
+      cleanedUp = true;
+      if (timeout) {
+        clearTimeout(timeout);
+      }
+    };
     try {
       const request = this.fetchImpl(url2, {
         method: "POST",
@@ -37381,7 +37420,11 @@ var Step5Client = class {
           );
         }, this.requestTimeoutMs);
       });
-      return await Promise.race([request, timeoutPromise]);
+      void timeoutPromise.catch(() => {
+      });
+      const response = await Promise.race([request, timeoutPromise]);
+      receivedResponse = true;
+      return { response, signal: controller.signal, timeoutPromise, cleanup };
     } catch (error62) {
       if (error62 instanceof Step5Error) {
         throw error62;
@@ -37397,9 +37440,37 @@ var Step5Client = class {
         "Unable to reach the Step 5 API. Check the network connection and STEPMEMORY_BASE_URL."
       );
     } finally {
-      if (timeout) {
-        clearTimeout(timeout);
+      if (!receivedResponse) {
+        cleanup();
       }
+    }
+  }
+  async readTimedText(timed) {
+    try {
+      return await Promise.race([timed.response.text(), timed.timeoutPromise]);
+    } catch (error62) {
+      if (timed.signal.aborted || error62 instanceof Step5Error) {
+        throw new Step5Error(
+          "TIMEOUT",
+          `Step 5 request timed out after ${this.requestTimeoutMs} ms.`
+        );
+      }
+      throw error62;
+    } finally {
+      timed.cleanup();
+    }
+  }
+  async readTimedJson(timed) {
+    return JSON.parse(await this.readTimedText(timed));
+  }
+  async readErrorBody(timed) {
+    try {
+      return await this.readTimedText(timed);
+    } catch (error62) {
+      if (error62 instanceof Step5Error) {
+        throw error62;
+      }
+      return "";
     }
   }
   async requestCompletion(payload, reasoningEffort) {
@@ -37414,11 +37485,11 @@ var Step5Client = class {
       } else {
         delete requestPayload.reasoning_effort;
       }
-      let response;
-      response = await this.fetchWithTimeout(url2, apiKey, requestPayload);
+      const timed = await this.fetchWithTimeout(url2, apiKey, requestPayload);
+      const response = timed.response;
       if (response.status === 429) {
         const retryAfter = retryAfterMilliseconds(response);
-        await response.text().catch(() => "");
+        await this.readErrorBody(timed);
         if (retryCount >= this.maxRetries) {
           throw new Step5Error(
             "RATE_LIMITED",
@@ -37435,14 +37506,19 @@ var Step5Client = class {
         continue;
       }
       if ((response.status === 400 || response.status === 422) && includeReasoningEffort) {
-        const body = await response.text().catch(() => "");
+        const body = await this.readErrorBody(timed);
         if (isReasoningEffortRejection(body)) {
           includeReasoningEffort = false;
           continue;
         }
+        throw new Step5Error(
+          "API",
+          `Step 5 API request failed with HTTP ${response.status}.`,
+          response.status
+        );
       }
       if (!response.ok) {
-        await response.text().catch(() => "");
+        await this.readErrorBody(timed);
         if (response.status === 401 || response.status === 403) {
           throw new Step5Error(
             "AUTHENTICATION",
@@ -37456,11 +37532,11 @@ var Step5Client = class {
           response.status
         );
       }
-      return response;
+      return timed;
     }
   }
   async completeJson(messages, name, schema, validator, reasoningEffort) {
-    const response = await this.requestCompletion(
+    const timed = await this.requestCompletion(
       {
         model: this.config.model,
         messages,
@@ -37473,9 +37549,14 @@ var Step5Client = class {
     );
     let payload;
     try {
-      payload = await response.json();
-    } catch {
+      payload = await this.readTimedJson(timed);
+    } catch (error62) {
+      if (error62 instanceof Step5Error) {
+        throw error62;
+      }
       throw new Step5Error("INVALID_JSON", "Step 5 returned a non-JSON HTTP response.");
+    } finally {
+      timed.cleanup();
     }
     const message = payload.choices?.[0]?.message;
     if (message?.refusal) {
@@ -37536,7 +37617,7 @@ var Step5Client = class {
     );
   }
   async pingApi() {
-    const response = await this.requestCompletion(
+    const timed = await this.requestCompletion(
       {
         model: this.config.model,
         messages: [{ role: "user", content: "Reply with OK." }]
@@ -37545,9 +37626,14 @@ var Step5Client = class {
     );
     let payload;
     try {
-      payload = await response.json();
-    } catch {
+      payload = await this.readTimedJson(timed);
+    } catch (error62) {
+      if (error62 instanceof Step5Error) {
+        throw error62;
+      }
       throw new Step5Error("INVALID_JSON", "Step 5 returned a non-JSON HTTP response.");
+    } finally {
+      timed.cleanup();
     }
     const content = payload.choices?.[0]?.message?.content;
     if (typeof content !== "string" || content.trim() === "") {
@@ -37564,7 +37650,7 @@ var Step5Client = class {
 
 // src/tools/register-tools.ts
 import { readFileSync as readFileSync3, statSync as statSync3 } from "node:fs";
-import { basename as basename3, resolve as resolve6 } from "node:path";
+import { basename as basename4, resolve as resolve6 } from "node:path";
 
 // src/baseline/heuristic-guard.ts
 var SEVERITY_RANK = {
@@ -37883,7 +37969,7 @@ function extractGitHistory(projectPath2, options = {}) {
     return [];
   }
   const range = options.sinceCommit ? `${resolveCommitish(repoRoot, options.sinceCommit)}..HEAD` : "HEAD";
-  const shas = git(repoRoot, ["rev-list", "--max-count", String(maxCommits), range, "--"]).trim().split(/\r?\n/).filter(Boolean).reverse();
+  const shas = options.sinceCommit ? git(repoRoot, ["rev-list", "--reverse", range, "--"]).trim().split(/\r?\n/).filter(Boolean).slice(0, maxCommits) : git(repoRoot, ["rev-list", "--max-count", String(maxCommits), range, "--"]).trim().split(/\r?\n/).filter(Boolean).reverse();
   const tempDir = mkdtempSync(join2(tmpdir(), "stepmemory-git-history-"));
   try {
     return shas.map((sha, index) => {
@@ -38060,6 +38146,25 @@ import {
 import { homedir } from "node:os";
 import { basename as basename2, join as join3, relative, resolve as resolve3, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
+
+// src/security/redact.ts
+var PRIVATE_KEY_PATTERN = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
+var BEARER_PATTERN = /\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi;
+var SK_PATTERN = /\bsk-[A-Za-z0-9_-]{8,}\b/g;
+var GITHUB_TOKEN_PATTERN = /\bgh[pousr]_[A-Za-z0-9_]{20,}\b/g;
+var GITHUB_PAT_PATTERN = /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g;
+var AWS_KEY_PATTERN = /\bAKIA[0-9A-Z]{16}\b/g;
+var ASSIGNMENT_PATTERN = /\b([A-Za-z0-9_]*?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|password|secret))\s*[:=]\s*["']?[A-Za-z0-9._~+/-]{8,}["']?/gi;
+var JSON_SECRET_PATTERN = /("(?:api[_-]?key|apiKey|access[_-]?token|accessToken|refresh[_-]?token|refreshToken|password|secret)"\s*:\s*")[^"]{8,}(")/gi;
+function redactSecrets(text, extraSecrets = []) {
+  let redacted = text.replace(PRIVATE_KEY_PATTERN, "[REDACTED_PRIVATE_KEY]").replace(BEARER_PATTERN, "Bearer [REDACTED]").replace(SK_PATTERN, "[REDACTED_API_KEY]").replace(GITHUB_TOKEN_PATTERN, "[REDACTED_GITHUB_TOKEN]").replace(GITHUB_PAT_PATTERN, "[REDACTED_GITHUB_TOKEN]").replace(AWS_KEY_PATTERN, "[REDACTED_AWS_KEY]").replace(JSON_SECRET_PATTERN, "$1[REDACTED]$2").replace(ASSIGNMENT_PATTERN, "$1=[REDACTED]");
+  for (const secret of [...extraSecrets].filter(Boolean).sort((a, b) => b.length - a.length)) {
+    redacted = redacted.split(secret).join("[REDACTED]");
+  }
+  return redacted;
+}
+
+// src/ingest/sessions.ts
 var SKIP_DIRECTORIES = /* @__PURE__ */ new Set([
   ".git",
   "node_modules",
@@ -38221,12 +38326,6 @@ function projectMatchScore(filePath, metadata, projectPath2, source) {
   }
   return score;
 }
-function redactSecrets(text) {
-  return text.replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, "[REDACTED_PRIVATE_KEY]").replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, "Bearer [REDACTED]").replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, "[REDACTED_API_KEY]").replace(/\bgh[pousr]_[A-Za-z0-9]{20,}\b/g, "[REDACTED_GITHUB_TOKEN]").replace(/\bAKIA[0-9A-Z]{16}\b/g, "[REDACTED_AWS_KEY]").replace(
-    /\b(api[_-]?key|access[_-]?token|refresh[_-]?token|password|secret)\s*[:=]\s*["']?[A-Za-z0-9._~+/-]{8,}["']?/gi,
-    "$1=[REDACTED]"
-  );
-}
 function isOpaqueBlob(text) {
   const trimmed = text.trim();
   if (/^data:[^;,]+;base64,/i.test(trimmed)) {
@@ -38240,7 +38339,7 @@ function isOpaqueBlob(text) {
 }
 function extractTextBlocks(content) {
   if (typeof content === "string") {
-    return [content];
+    return isOpaqueBlob(content) ? [] : [content];
   }
   if (!Array.isArray(content)) {
     return [];
@@ -38403,8 +38502,16 @@ function countStepCodeSessionFiles(projectPath2, stepCodeHome = join3(homedir(),
 }
 
 // src/report/html-report.ts
-import { mkdirSync as mkdirSync2, writeFileSync as writeFileSync2 } from "node:fs";
-import { join as join4, resolve as resolve4 } from "node:path";
+import {
+  lstatSync as lstatSync2,
+  mkdirSync as mkdirSync2,
+  realpathSync,
+  renameSync as renameSync2,
+  rmSync as rmSync2,
+  writeFileSync as writeFileSync2
+} from "node:fs";
+import { randomUUID } from "node:crypto";
+import { basename as basename3, dirname, isAbsolute, join as join4, relative as relative2, resolve as resolve4, sep as sep2 } from "node:path";
 var CATEGORY_LABELS = {
   bug_postmortem: "Bug Post-Mortem",
   decision: "Decision",
@@ -38457,6 +38564,40 @@ function escapeHtml(value) {
 }
 function serializeJsonForHtml(value) {
   return JSON.stringify(value).replace(/&/g, "\\u0026").replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+}
+function isStrictlyInside(root, candidate) {
+  const rel = relative2(root, candidate);
+  return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep2}`) && !isAbsolute(rel);
+}
+function assertNoSymlinkComponents(root, target, label) {
+  const rel = relative2(root, target);
+  let current = root;
+  for (const segment of rel.split(sep2).filter(Boolean)) {
+    current = join4(current, segment);
+    try {
+      if (lstatSync2(current).isSymbolicLink()) {
+        throw new Error(`${label} must not contain symlink or reparse-point components.`);
+      }
+    } catch (error62) {
+      if (error62.code === "ENOENT") {
+        break;
+      }
+      throw error62;
+    }
+  }
+}
+function atomicWrite(filePath, content) {
+  const temporaryPath = join4(
+    dirname(filePath),
+    `.${basename3(filePath)}.${process.pid}.${randomUUID()}.tmp`
+  );
+  try {
+    writeFileSync2(temporaryPath, content, { encoding: "utf8", flag: "wx" });
+    renameSync2(temporaryPath, filePath);
+  } catch (error62) {
+    rmSync2(temporaryPath, { force: true });
+    throw error62;
+  }
 }
 function formatNumber(value) {
   return new Intl.NumberFormat("en-US").format(value);
@@ -38815,13 +38956,54 @@ var DASHBOARD_SCRIPT = `
   applyFilters();
 })();
 `;
+function publicDashboardData(data) {
+  return {
+    database: {
+      schemaVersion: data.database.schemaVersion,
+      repoName: data.database.repoName,
+      lastSyncedCommit: data.database.lastSyncedCommit,
+      lastSyncedSessionTs: data.database.lastSyncedSessionTs,
+      updatedAt: data.database.updatedAt,
+      memories: data.database.memories.map((memory) => ({
+        id: memory.id,
+        category: memory.category,
+        severity: memory.severity,
+        title: memory.title,
+        rule: memory.rule,
+        rationale: memory.rationale,
+        files: memory.files,
+        symbols: memory.symbols,
+        evidenceCommits: memory.evidenceCommits,
+        antiPatterns: memory.antiPatterns,
+        status: memory.status,
+        createdAt: memory.createdAt,
+        updatedAt: memory.updatedAt
+      }))
+    },
+    runs: data.runs.map((run) => ({
+      kind: run.kind,
+      timestamp: run.timestamp,
+      verdict: run.verdict,
+      violationCount: run.violationCount,
+      promptTokens: run.promptTokens,
+      cachedTokens: run.cachedTokens,
+      completionTokens: run.completionTokens,
+      estimatedCostUsd: run.estimatedCostUsd,
+      savedCostUsd: run.savedCostUsd
+    })),
+    metrics: data.metrics,
+    branch: data.branch,
+    model: data.model,
+    generatedAt: data.generatedAt
+  };
+}
 function renderDashboard(data) {
   const { database, runs, metrics, branch, model, generatedAt } = data;
   const sortedRuns = [...runs].sort((a, b) => b.timestamp.localeCompare(a.timestamp));
   const shortSha = database.lastSyncedCommit?.slice(0, 7) ?? "not synced";
   const memoryCards = database.memories.map(renderMemoryCard).join("\n");
   const runRows = sortedRuns.map(renderRunRow).join("\n");
-  const embeddedData = serializeJsonForHtml(data);
+  const embeddedData = serializeJsonForHtml(publicDashboardData(data));
   return `<!doctype html>
 <html lang="en" data-theme="dark">
 <head>
@@ -38914,9 +39096,19 @@ function renderDashboard(data) {
 </html>`;
 }
 function generateHtmlReport(projectPath2, database, runs, outputDir) {
-  const reportDirectory = outputDir ? resolve4(projectPath2, outputDir) : join4(resolve4(projectPath2), ".stepmemory", "report");
+  const root = realpathSync(resolve4(projectPath2));
+  const reportDirectory = outputDir ? resolve4(root, outputDir) : join4(root, ".stepmemory", "report");
+  if (!isStrictlyInside(root, reportDirectory)) {
+    throw new Error("Report outputDir must stay strictly inside the project root.");
+  }
+  assertNoSymlinkComponents(root, reportDirectory, "Report outputDir");
   const reportPath = join4(reportDirectory, "index.html");
   mkdirSync2(reportDirectory, { recursive: true });
+  assertNoSymlinkComponents(root, reportDirectory, "Report outputDir");
+  assertNoSymlinkComponents(root, reportPath, "Report index.html");
+  if (!isStrictlyInside(root, realpathSync(reportDirectory))) {
+    throw new Error("Report outputDir resolves outside the project root.");
+  }
   let branch = null;
   try {
     branch = getGitInfo(projectPath2).branch;
@@ -38931,7 +39123,7 @@ function generateHtmlReport(projectPath2, database, runs, outputDir) {
     model: resolveConfig().model,
     generatedAt: (/* @__PURE__ */ new Date()).toISOString()
   };
-  writeFileSync2(reportPath, renderDashboard(data), "utf8");
+  atomicWrite(reportPath, renderDashboard(data));
   return {
     reportPath,
     memoryCount: database.memories.length,
@@ -38940,7 +39132,8 @@ function generateHtmlReport(projectPath2, database, runs, outputDir) {
 }
 
 // src/store/agents-sync.ts
-import { readFileSync as readFileSync2, writeFileSync as writeFileSync3 } from "node:fs";
+import { randomUUID as randomUUID2 } from "node:crypto";
+import { lstatSync as lstatSync3, readFileSync as readFileSync2, renameSync as renameSync3, rmSync as rmSync3, writeFileSync as writeFileSync3 } from "node:fs";
 import { join as join5, resolve as resolve5 } from "node:path";
 var STEPMEMORY_START = "<!-- STEPMEMORY:START -->";
 var STEPMEMORY_END = "<!-- STEPMEMORY:END -->";
@@ -39001,6 +39194,15 @@ function appendSection(existing, section) {
 }
 function syncAgentsMd(projectPath2, database, limit = 25) {
   const agentsPath = join5(resolve5(projectPath2), "AGENTS.md");
+  try {
+    if (lstatSync3(agentsPath).isSymbolicLink()) {
+      throw new Error("AGENTS.md must not be a symlink or reparse point.");
+    }
+  } catch (error62) {
+    if (error62.code !== "ENOENT") {
+      throw error62;
+    }
+  }
   let existing = "";
   try {
     existing = readFileSync2(agentsPath, "utf8");
@@ -39027,7 +39229,18 @@ function syncAgentsMd(projectPath2, database, limit = 25) {
   }
   const changed = content !== existing;
   if (changed) {
-    writeFileSync3(agentsPath, content, "utf8");
+    const temporaryPath = join5(
+      agentsPath,
+      "..",
+      `.AGENTS.md.${process.pid}.${randomUUID2()}.tmp`
+    );
+    try {
+      writeFileSync3(temporaryPath, content, { encoding: "utf8", flag: "wx" });
+      renameSync3(temporaryPath, agentsPath);
+    } catch (error62) {
+      rmSync3(temporaryPath, { force: true });
+      throw error62;
+    }
   }
   return { changed, content };
 }
@@ -39082,11 +39295,7 @@ function compareText5(a, b) {
 }
 function safeErrorMessage(error62, apiKey) {
   const message = error62 instanceof Step5Error ? error62.message : error62 instanceof Error ? error62.message : "Unknown StepMemory error.";
-  const redacted = message.replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, "[REDACTED]").replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, "Bearer [REDACTED]").replace(
-    /\b(api[_-]?key|access[_-]?token|refresh[_-]?token|password|secret)\s*[:=]\s*["']?[A-Za-z0-9._~+/-]{8,}["']?/gi,
-    "$1=[REDACTED]"
-  );
-  return apiKey ? redacted.replaceAll(apiKey, "[REDACTED]") : redacted;
+  return redactSecrets(message, apiKey ? [apiKey] : []);
 }
 function result(markdown, structuredContent) {
   return {
@@ -39118,16 +39327,17 @@ function loadDatabase(path) {
   if (existing) {
     return existing;
   }
-  let repoName = basename3(path) || "project";
+  let repoName = basename4(path) || "project";
   try {
     repoName = getGitInfo(path).repoName;
   } catch {
   }
   return createMemoryDatabase(path, repoName);
 }
-function formatCommits(commits) {
-  return commits.map(
-    (commit) => `Full commit SHA: ${commit.sha}
+function formatCommits(commits, extraSecrets = []) {
+  return redactSecrets(
+    commits.map(
+      (commit) => `Full commit SHA: ${commit.sha}
 Abbreviated commit SHA: ${commit.shortSha}
 Date: ${commit.date}
 Subject: ${commit.subject}
@@ -39135,12 +39345,17 @@ Body: ${commit.body}
 Changed files: ${commit.files.join(", ")}
 Diff:
 ${commit.patch}`
-  ).join("\n\n");
+    ).join("\n\n"),
+    extraSecrets
+  );
 }
-function formatSessions(sessions) {
-  return sessions.map((session) => `Session: ${session.sessionId}
+function formatSessions(sessions, extraSecrets = []) {
+  return redactSecrets(
+    sessions.map((session) => `Session: ${session.sessionId}
 Timestamp: ${session.timestamp}
-${session.content}`).join("\n\n");
+${session.content}`).join("\n\n"),
+    extraSecrets
+  );
 }
 function citationBackedMemoryIds(database) {
   return database.memories.filter((memory) => memory.status === "active" && memory.evidenceCommits.length > 0).map(
@@ -39187,13 +39402,20 @@ function guardMarkdown(report) {
   }
   return lines.join("\n");
 }
-function groundGuardResult(database, diffFiles, step5) {
+function normalizeGroundPath(value) {
+  return value.replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase();
+}
+function normalizeDiffText(value) {
+  return value.split(/\r?\n/).map((line) => line.trim().replace(/^[+-](?=\S)/, "")).join(" ").replace(/\s+/g, " ").trim();
+}
+function groundGuardResult(database, diffFiles, diff, step5) {
   const active = new Map(
     database.memories.filter((memory) => memory.status === "active").map((memory) => [memory.id, memory])
   );
   const violations = [];
   const ungroundedReferences = [];
-  const normalizedDiffFiles = new Set(diffFiles.map((file2) => file2.replace(/\\/g, "/").toLowerCase()));
+  const normalizedDiffFiles = new Set(diffFiles.map(normalizeGroundPath));
+  const normalizedDiff = normalizeDiffText(diff);
   for (const violation of step5.data.violations) {
     const memory = active.get(violation.memory_id);
     if (!memory) {
@@ -39212,14 +39434,24 @@ function groundGuardResult(database, diffFiles, step5) {
       });
       continue;
     }
-    const normalizedFile = violation.file.replace(/\\/g, "/").toLowerCase();
-    const fileKnown = normalizedDiffFiles.has(normalizedFile) || memory.files.some((file2) => file2.replace(/\\/g, "/").toLowerCase() === normalizedFile);
+    const normalizedFile = normalizeGroundPath(violation.file);
+    const fileKnown = normalizedDiffFiles.has(normalizedFile);
     if (!fileKnown) {
       ungroundedReferences.push({
         memoryId: memory.id,
-        reason: `File ${violation.file} is not present in the diff or memory.`
+        reason: `File ${violation.file} is not present in the inspected diff.`
       });
       continue;
+    }
+    if (violation.diff_excerpt.trim() !== "") {
+      const normalizedExcerpt = normalizeDiffText(violation.diff_excerpt);
+      if (!normalizedExcerpt || !normalizedDiff.includes(normalizedExcerpt)) {
+        ungroundedReferences.push({
+          memoryId: memory.id,
+          reason: `Diff excerpt for ${violation.file} is not present in the inspected diff.`
+        });
+        continue;
+      }
     }
     violations.push({
       memoryId: memory.id,
@@ -39244,12 +39476,15 @@ function groundGuardResult(database, diffFiles, step5) {
     (violation) => violation.severity === "critical" || violation.severity === "high"
   );
   let verdict = step5.data.verdict;
-  if (verdict === "BLOCK" && !hasSevereViolation) {
-    verdict = violations.length > 0 ? "WARN" : "PASS";
+  const droppedAllUnverified = (step5.data.verdict === "BLOCK" || step5.data.verdict === "WARN") && step5.data.violations.length > 0 && violations.length === 0 && ungroundedReferences.length > 0;
+  if (hasSevereViolation) {
+    verdict = "BLOCK";
+  } else if (droppedAllUnverified || verdict === "BLOCK") {
+    verdict = "WARN";
   } else if (verdict === "PASS" && violations.length > 0) {
-    verdict = hasSevereViolation ? "BLOCK" : "WARN";
+    verdict = "WARN";
   }
-  const groundingNote = ungroundedReferences.length > 0 ? ` Dropped ${ungroundedReferences.length} ungrounded reference${ungroundedReferences.length === 1 ? "" : "s"}.` : "";
+  const groundingNote = ungroundedReferences.length > 0 ? ` Dropped ${ungroundedReferences.length} ungrounded reference${ungroundedReferences.length === 1 ? "" : "s"}.${droppedAllUnverified ? " Grounding dropped all unverified citations; verdict held at WARN." : ""}` : "";
   return {
     report: {
       verdict,
@@ -39329,21 +39564,31 @@ function createMemoryToolHandlers(dependencies) {
       );
       if (commits.length === 0 && sessions.length === 0 && !input2.forceFull) {
         const citationIds2 = citationBackedMemoryIds(database);
+        let agentsMdUpdated2 = false;
+        const warnings2 = [];
+        if (input2.updateAgentsMd && database.memories.length > 0) {
+          try {
+            agentsMdUpdated2 = syncAgentsMd(path, database).changed;
+          } catch (error62) {
+            warnings2.push(safeErrorMessage(error62, dependencies.config.apiKey));
+          }
+        }
         return result(
           `## StepMemory sync
 
-Already up to date at \`${gitInfo.headCommit}\`.
+Already up to date at \`${database.lastSyncedCommit ?? gitInfo.headCommit}\`.
 
-${syncSummaryLines(database, false).join("\n")}`,
+${syncSummaryLines(database, agentsMdUpdated2).join("\n")}`,
           {
             status: "up-to-date",
             projectPath: path,
-            lastSyncedCommit: gitInfo.headCommit,
+            lastSyncedCommit: database.lastSyncedCommit ?? gitInfo.headCommit,
             newCommits: 0,
             newSessions: 0,
             totalMemories: database.memories.length,
             citationBackedMemoryIds: citationIds2,
-            agentsMdUpdated: false
+            agentsMdUpdated: agentsMdUpdated2,
+            warnings: warnings2
           }
         );
       }
@@ -39353,22 +39598,30 @@ ${syncSummaryLines(database, false).join("\n")}`,
           "StepMemory API key is not configured. Set STEPMEMORY_API_KEY, STEPFUN_API_KEY, or STEP_API_KEY before running memory_sync."
         );
       }
+      const extraSecrets = dependencies.config.apiKey ? [dependencies.config.apiKey] : [];
       const timestamp = now();
       const step5 = await dependencies.step5.distillMemories({
-        gitHistory: formatCommits(commits),
-        sessionExcerpts: formatSessions(sessions)
+        gitHistory: formatCommits(commits, extraSecrets),
+        sessionExcerpts: formatSessions(sessions, extraSecrets)
       });
-      const allowedCommits = listGitCommitShas(path);
+      const allowedCommits = commits.map((commit) => commit.sha);
       const allowedSessions = new Set(sessions.map((session) => session.sessionId));
+      const batchFiles = new Set(
+        commits.flatMap((commit) => commit.files).map(normalizeGroundPath)
+      );
+      const sourceText = [
+        ...commits.flatMap((commit) => [commit.subject, commit.body, commit.patch]),
+        ...sessions.map((session) => session.content)
+      ].join("\n");
       const incoming = step5.data.memories.map((memory) => ({
         id: "MEM-001",
-        title: memory.title,
+        title: redactSecrets(memory.title, extraSecrets),
         category: memory.category,
         severity: memory.severity,
-        rule: memory.rule,
-        rationale: memory.rationale,
-        files: memory.files,
-        symbols: memory.symbols,
+        rule: redactSecrets(memory.rule, extraSecrets),
+        rationale: redactSecrets(memory.rationale, extraSecrets),
+        files: memory.files.filter((file2) => commits.length === 0 || batchFiles.has(normalizeGroundPath(file2))).map((file2) => redactSecrets(file2, extraSecrets)),
+        symbols: memory.symbols.filter((symbol2) => sourceText.includes(symbol2)).map((symbol2) => redactSecrets(symbol2, extraSecrets)).filter((symbol2) => !symbol2.includes("[REDACTED]")),
         evidenceCommits: [
           ...new Set(
             memory.evidence_commits.map((sha) => resolveCommitSha(sha, allowedCommits)).filter((sha) => sha !== null)
@@ -39377,7 +39630,7 @@ ${syncSummaryLines(database, false).join("\n")}`,
         evidenceSessions: memory.evidence_sessions.filter(
           (sessionId) => allowedSessions.has(sessionId)
         ),
-        antiPatterns: memory.anti_patterns,
+        antiPatterns: memory.anti_patterns.map((pattern) => redactSecrets(pattern, extraSecrets)),
         status: "active",
         createdAt: timestamp,
         updatedAt: timestamp
@@ -39394,7 +39647,7 @@ ${syncSummaryLines(database, false).join("\n")}`,
         database.lastSyncedSessionTs
       );
       database.memories = merged;
-      database.lastSyncedCommit = gitInfo.headCommit;
+      database.lastSyncedCommit = commits.at(-1)?.sha ?? database.lastSyncedCommit;
       database.lastSyncedSessionTs = latestSessionTs;
       database.updatedAt = timestamp;
       saveMemoryDatabase(path, database);
@@ -39585,7 +39838,9 @@ Cached tokens: ${step5.usage.cachedTokens}. Estimated savings: $${step5.savedCos
           }
         );
       }
-      const heuristic = runHeuristicGuard(database, working.diff);
+      const extraSecrets = dependencies.config.apiKey ? [dependencies.config.apiKey] : [];
+      const inspectedDiff = redactSecrets(working.diff, extraSecrets);
+      const heuristic = runHeuristicGuard(database, inspectedDiff);
       if (input2.mode === "heuristic") {
         appendRunRecord(
           path,
@@ -39622,7 +39877,7 @@ Cached tokens: ${step5.usage.cachedTokens}. Estimated savings: $${step5.savedCos
       }
       let step5;
       try {
-        step5 = await dependencies.step5.checkRegression(database, working.diff);
+        step5 = await dependencies.step5.checkRegression(database, inspectedDiff);
       } catch (error62) {
         if (input2.mode === "compare") {
           return result(guardMarkdown(heuristic), {
@@ -39641,7 +39896,7 @@ Cached tokens: ${step5.usage.cachedTokens}. Estimated savings: $${step5.savedCos
         }
         return errorResult(error62, dependencies.config.apiKey);
       }
-      const grounded = groundGuardResult(database, working.files, step5);
+      const grounded = groundGuardResult(database, working.files, inspectedDiff, step5);
       appendRunRecord(
         path,
         runRecord(
@@ -39682,10 +39937,17 @@ Cached tokens: ${step5.usage.cachedTokens}. Estimated savings: $${step5.savedCos
           }
         );
       }
-      return result(guardMarkdown(grounded.report), {
-        mode: "step5",
+      const heuristicConflict = heuristic.verdict === "BLOCK" && grounded.report.verdict === "PASS";
+      const report = heuristicConflict ? {
         ...grounded.report,
+        summary: `${grounded.report.summary} Heuristic conflict: heuristic BLOCK, Step 5 PASS; Step 5 verdict retained.`
+      } : grounded.report;
+      return result(guardMarkdown(report), {
+        mode: "step5",
+        ...report,
         ungroundedReferences: grounded.ungroundedReferences,
+        heuristicConflict,
+        heuristicNote: heuristicConflict ? "Heuristic BLOCK conflicts with Step 5 PASS; Step 5 verdict retained." : void 0,
         usage: step5.usage,
         cachedTokens: step5.usage.cachedTokens,
         estimatedCostUsd: step5.estimatedCostUsd,
@@ -39700,6 +39962,14 @@ Cached tokens: ${step5.usage.cachedTokens}. Estimated savings: $${step5.savedCos
       const path = projectPath(input2.projectPath);
       const database = loadDatabase(path);
       const timestamp = now();
+      let evidenceCommit = input2.evidenceCommit;
+      if (evidenceCommit && isGitRepository(path)) {
+        const resolved = resolveCommitSha(evidenceCommit, listGitCommitShas(path));
+        if (!resolved) {
+          throw new Error("evidenceCommit is not an observed commit in this Git repository.");
+        }
+        evidenceCommit = resolved;
+      }
       const previousIds = new Set(database.memories.map((memory) => memory.id));
       const merged = mergeMemories(database.memories, [
         {
@@ -39711,7 +39981,7 @@ Cached tokens: ${step5.usage.cachedTokens}. Estimated savings: $${step5.savedCos
           rationale: input2.rationale,
           files: input2.files,
           symbols: input2.symbols,
-          evidenceCommits: input2.evidenceCommit ? [input2.evidenceCommit] : [],
+          evidenceCommits: evidenceCommit ? [evidenceCommit] : [],
           evidenceSessions: [],
           antiPatterns: input2.antiPatterns,
           status: "active",
@@ -39799,7 +40069,7 @@ Generated \`${generated.reportPath}\` with ${generated.memoryCount} memories and
             headCommit: info.headCommit
           };
         } catch {
-          git2 = { isRepo: true, repoName: basename3(path), branch: null, headCommit: null };
+          git2 = { isRepo: true, repoName: basename4(path), branch: null, headCommit: null };
         }
       }
       let agentsMdManagedBlock = false;
@@ -39901,7 +40171,7 @@ function registerMemoryTools(server2, dependencies) {
       title: "Recall relevant engineering memories",
       description: "Rank local memories and optionally synthesize a citation-backed recall brief with Step 5.",
       inputSchema: MemoryRecallInputSchema,
-      annotations: { ...annotations, readOnlyHint: true }
+      annotations
     },
     handlers.memoryRecall
   );
@@ -39911,7 +40181,7 @@ function registerMemoryTools(server2, dependencies) {
       title: "Check a diff against engineering memories",
       description: "Run Step 5, deterministic heuristic, or side-by-side regression checks against the current Git diff.",
       inputSchema: MemoryCheckInputSchema,
-      annotations: { ...annotations, readOnlyHint: true }
+      annotations
     },
     handlers.memoryCheck
   );
@@ -39931,7 +40201,7 @@ function registerMemoryTools(server2, dependencies) {
       title: "Export an HTML memory report",
       description: "Generate a self-contained HTML report that can be published directly with Step Code's steppage tools.",
       inputSchema: MemoryExportReportInputSchema,
-      annotations: { ...annotations, readOnlyHint: true }
+      annotations
     },
     handlers.memoryExportReport
   );

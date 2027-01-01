@@ -110,6 +110,13 @@ interface ChatCompletionResponse {
   };
 }
 
+interface TimedResponse {
+  response: Response;
+  signal: AbortSignal;
+  timeoutPromise: Promise<never>;
+  cleanup: () => void;
+}
+
 const INPUT_COST_PER_MILLION = 1;
 const CACHED_INPUT_COST_PER_MILLION = 0.1;
 const OUTPUT_COST_PER_MILLION = 2.7;
@@ -231,9 +238,20 @@ export class Step5Client {
     url: string,
     apiKey: string,
     payload: ChatCompletionRequest,
-  ): Promise<Response> {
+  ): Promise<TimedResponse> {
     const controller = new AbortController();
     let timeout: NodeJS.Timeout | undefined;
+    let receivedResponse = false;
+    let cleanedUp = false;
+    const cleanup = (): void => {
+      if (cleanedUp) {
+        return;
+      }
+      cleanedUp = true;
+      if (timeout) {
+        clearTimeout(timeout);
+      }
+    };
     try {
       const request = this.fetchImpl(url, {
         method: "POST",
@@ -255,7 +273,10 @@ export class Step5Client {
           );
         }, this.requestTimeoutMs);
       });
-      return await Promise.race([request, timeoutPromise]);
+      void timeoutPromise.catch(() => {});
+      const response = await Promise.race([request, timeoutPromise]);
+      receivedResponse = true;
+      return { response, signal: controller.signal, timeoutPromise, cleanup };
     } catch (error) {
       if (error instanceof Step5Error) {
         throw error;
@@ -271,16 +292,47 @@ export class Step5Client {
         "Unable to reach the Step 5 API. Check the network connection and STEPMEMORY_BASE_URL.",
       );
     } finally {
-      if (timeout) {
-        clearTimeout(timeout);
+      if (!receivedResponse) {
+        cleanup();
       }
+    }
+  }
+
+  private async readTimedText(timed: TimedResponse): Promise<string> {
+    try {
+      return await Promise.race([timed.response.text(), timed.timeoutPromise]);
+    } catch (error) {
+      if (timed.signal.aborted || error instanceof Step5Error) {
+        throw new Step5Error(
+          "TIMEOUT",
+          `Step 5 request timed out after ${this.requestTimeoutMs} ms.`,
+        );
+      }
+      throw error;
+    } finally {
+      timed.cleanup();
+    }
+  }
+
+  private async readTimedJson(timed: TimedResponse): Promise<unknown> {
+    return JSON.parse(await this.readTimedText(timed)) as unknown;
+  }
+
+  private async readErrorBody(timed: TimedResponse): Promise<string> {
+    try {
+      return await this.readTimedText(timed);
+    } catch (error) {
+      if (error instanceof Step5Error) {
+        throw error;
+      }
+      return "";
     }
   }
 
   private async requestCompletion(
     payload: ChatCompletionRequest,
     reasoningEffort?: ReasoningEffort,
-  ): Promise<Response> {
+  ): Promise<TimedResponse> {
     const apiKey = this.requireApiKey();
     const url = chatCompletionsUrl(this.config.baseUrl);
     let includeReasoningEffort = reasoningEffort !== undefined;
@@ -294,12 +346,12 @@ export class Step5Client {
         delete requestPayload.reasoning_effort;
       }
 
-      let response: Response;
-      response = await this.fetchWithTimeout(url, apiKey, requestPayload);
+      const timed = await this.fetchWithTimeout(url, apiKey, requestPayload);
+      const response = timed.response;
 
       if (response.status === 429) {
         const retryAfter = retryAfterMilliseconds(response);
-        await response.text().catch(() => "");
+        await this.readErrorBody(timed);
         if (retryCount >= this.maxRetries) {
           throw new Step5Error(
             "RATE_LIMITED",
@@ -317,15 +369,20 @@ export class Step5Client {
       }
 
       if ((response.status === 400 || response.status === 422) && includeReasoningEffort) {
-        const body = await response.text().catch(() => "");
+        const body = await this.readErrorBody(timed);
         if (isReasoningEffortRejection(body)) {
           includeReasoningEffort = false;
           continue;
         }
+        throw new Step5Error(
+          "API",
+          `Step 5 API request failed with HTTP ${response.status}.`,
+          response.status,
+        );
       }
 
       if (!response.ok) {
-        await response.text().catch(() => "");
+        await this.readErrorBody(timed);
         if (response.status === 401 || response.status === 403) {
           throw new Step5Error(
             "AUTHENTICATION",
@@ -340,7 +397,7 @@ export class Step5Client {
         );
       }
 
-      return response;
+      return timed;
     }
   }
 
@@ -351,7 +408,7 @@ export class Step5Client {
     validator: z.ZodType<T>,
     reasoningEffort: ReasoningEffort,
   ): Promise<Step5Result<T>> {
-    const response = await this.requestCompletion(
+    const timed = await this.requestCompletion(
       {
         model: this.config.model,
         messages,
@@ -365,9 +422,14 @@ export class Step5Client {
 
     let payload: ChatCompletionResponse;
     try {
-      payload = (await response.json()) as ChatCompletionResponse;
-    } catch {
+      payload = (await this.readTimedJson(timed)) as ChatCompletionResponse;
+    } catch (error) {
+      if (error instanceof Step5Error) {
+        throw error;
+      }
       throw new Step5Error("INVALID_JSON", "Step 5 returned a non-JSON HTTP response.");
+    } finally {
+      timed.cleanup();
     }
 
     const message = payload.choices?.[0]?.message;
@@ -444,7 +506,7 @@ export class Step5Client {
   }
 
   async pingApi(): Promise<Step5PingResult> {
-    const response = await this.requestCompletion(
+    const timed = await this.requestCompletion(
       {
         model: this.config.model,
         messages: [{ role: "user", content: "Reply with OK." }],
@@ -453,9 +515,14 @@ export class Step5Client {
     );
     let payload: ChatCompletionResponse;
     try {
-      payload = (await response.json()) as ChatCompletionResponse;
-    } catch {
+      payload = (await this.readTimedJson(timed)) as ChatCompletionResponse;
+    } catch (error) {
+      if (error instanceof Step5Error) {
+        throw error;
+      }
       throw new Step5Error("INVALID_JSON", "Step 5 returned a non-JSON HTTP response.");
+    } finally {
+      timed.cleanup();
     }
     const content = payload.choices?.[0]?.message?.content;
     if (typeof content !== "string" || content.trim() === "") {

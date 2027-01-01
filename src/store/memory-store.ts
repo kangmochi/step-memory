@@ -1,5 +1,6 @@
 import {
   appendFileSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   renameSync,
@@ -45,6 +46,27 @@ function memoryIdNumber(id: string): number {
 
 function compareMemoryIds(a: string, b: string): number {
   return memoryIdNumber(a) - memoryIdNumber(b) || compareText(a, b);
+}
+
+function assertNotSymlink(path: string, label: string): void {
+  try {
+    if (lstatSync(path).isSymbolicLink()) {
+      throw new Error(`${label} must not be a symlink or reparse point.`);
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw error;
+    }
+  }
+}
+
+function assertMemoryPathsSafe(paths: MemoryPaths, includeRuns = false): void {
+  assertNotSymlink(paths.directory, ".stepmemory");
+  assertNotSymlink(paths.database, "memory.json");
+  assertNotSymlink(paths.temporaryDatabase, "memory.json temporary file");
+  if (includeRuns) {
+    assertNotSymlink(paths.runs, "runs.jsonl");
+  }
 }
 
 function uniqueSorted(values: string[]): string[] {
@@ -129,7 +151,9 @@ export function createMemoryDatabase(
 }
 
 export function loadMemoryDatabase(projectPath: string): MemoryDatabase | null {
-  const { database } = getMemoryPaths(projectPath);
+  const paths = getMemoryPaths(projectPath);
+  assertMemoryPathsSafe(paths);
+  const { database } = paths;
   let text: string;
   try {
     text = readFileSync(database, "utf8");
@@ -145,7 +169,9 @@ export function loadMemoryDatabase(projectPath: string): MemoryDatabase | null {
 export function saveMemoryDatabase(projectPath: string, database: MemoryDatabase): void {
   const validated = MemoryDatabaseSchema.parse(database);
   const paths = getMemoryPaths(projectPath);
+  assertMemoryPathsSafe(paths);
   mkdirSync(paths.directory, { recursive: true });
+  assertMemoryPathsSafe(paths);
   writeFileSync(paths.temporaryDatabase, `${JSON.stringify(validated, null, 2)}\n`, "utf8");
   renameSync(paths.temporaryDatabase, paths.database);
 }
@@ -153,12 +179,16 @@ export function saveMemoryDatabase(projectPath: string, database: MemoryDatabase
 export function appendRunRecord(projectPath: string, record: RunRecord): void {
   const validated = RunRecordSchema.parse(record);
   const paths = getMemoryPaths(projectPath);
+  assertMemoryPathsSafe(paths, true);
   mkdirSync(paths.directory, { recursive: true });
+  assertMemoryPathsSafe(paths, true);
   appendFileSync(paths.runs, `${JSON.stringify(validated)}\n`, "utf8");
 }
 
 export function loadRunRecords(projectPath: string): RunRecord[] {
-  const { runs } = getMemoryPaths(projectPath);
+  const paths = getMemoryPaths(projectPath);
+  assertMemoryPathsSafe(paths, true);
+  const { runs } = paths;
   let text: string;
   try {
     text = readFileSync(runs, "utf8");

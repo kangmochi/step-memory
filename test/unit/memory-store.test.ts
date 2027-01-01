@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, symlinkSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
 import {
   appendRunRecord,
@@ -7,6 +8,7 @@ import {
   createMemoryDatabase,
   getMemoryPaths,
   loadMemoryDatabase,
+  loadRunRecords,
   mergeMemories,
   rankRelevantMemories,
   saveMemoryDatabase,
@@ -143,4 +145,55 @@ test("memory schemas are strict and reject invalid values", () => {
   assert.equal(MemoryItemSchema.safeParse({ ...makeMemory(), unexpected: true }).success, false);
   assert.equal(MemoryItemSchema.safeParse({ ...makeMemory(), category: "other" }).success, false);
   assert.equal(MemoryItemSchema.safeParse({ ...makeMemory(), id: "memory-1" }).success, false);
+});
+
+test("memory store rejects symlinked .stepmemory, memory.json, and runs.jsonl paths", (t) => {
+  const outside = makeTempDirectory(t, "stepmemory-store-symlink-target-");
+  const makeLink = (target: string, link: string): void => {
+    symlinkSync(target, link, process.platform === "win32" ? "junction" : "dir");
+  };
+
+  const directoryProject = makeTempDirectory(t, "stepmemory-store-symlink-dir-");
+  makeLink(outside, join(directoryProject, ".stepmemory"));
+  assert.throws(() => loadMemoryDatabase(directoryProject), /symlink|reparse-point/);
+  assert.throws(() => saveMemoryDatabase(directoryProject, makeDatabase([])), /symlink|reparse-point/);
+  assert.throws(
+    () => appendRunRecord(directoryProject, {
+      kind: "sync",
+      timestamp: "2026-01-01T00:00:00.000Z",
+      verdict: "PASS",
+      violationCount: 0,
+      promptTokens: 0,
+      cachedTokens: 0,
+      completionTokens: 0,
+      estimatedCostUsd: 0,
+      savedCostUsd: 0,
+    }),
+    /symlink|reparse-point/,
+  );
+
+  const databaseProject = makeTempDirectory(t, "stepmemory-store-symlink-db-");
+  mkdirSync(join(databaseProject, ".stepmemory"), { recursive: true });
+  makeLink(outside, join(databaseProject, ".stepmemory", "memory.json"));
+  assert.throws(() => loadMemoryDatabase(databaseProject), /symlink|reparse-point/);
+  assert.throws(() => saveMemoryDatabase(databaseProject, makeDatabase([])), /symlink|reparse-point/);
+
+  const runsProject = makeTempDirectory(t, "stepmemory-store-symlink-runs-");
+  mkdirSync(join(runsProject, ".stepmemory"), { recursive: true });
+  makeLink(outside, join(runsProject, ".stepmemory", "runs.jsonl"));
+  assert.throws(() => loadRunRecords(runsProject), /symlink|reparse-point/);
+  assert.throws(
+    () => appendRunRecord(runsProject, {
+      kind: "sync",
+      timestamp: "2026-01-01T00:00:00.000Z",
+      verdict: "PASS",
+      violationCount: 0,
+      promptTokens: 0,
+      cachedTokens: 0,
+      completionTokens: 0,
+      estimatedCostUsd: 0,
+      savedCostUsd: 0,
+    }),
+    /symlink|reparse-point/,
+  );
 });

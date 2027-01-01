@@ -8,6 +8,7 @@ import {
 import { homedir } from "node:os";
 import { basename, join, relative, resolve, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { redactSecrets } from "../security/redact.js";
 
 const SKIP_DIRECTORIES = new Set([
   ".git",
@@ -223,19 +224,6 @@ function projectMatchScore(
   return score;
 }
 
-function redactSecrets(text: string): string {
-  return text
-    .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, "[REDACTED_PRIVATE_KEY]")
-    .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, "Bearer [REDACTED]")
-    .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, "[REDACTED_API_KEY]")
-    .replace(/\bgh[pousr]_[A-Za-z0-9]{20,}\b/g, "[REDACTED_GITHUB_TOKEN]")
-    .replace(/\bAKIA[0-9A-Z]{16}\b/g, "[REDACTED_AWS_KEY]")
-    .replace(
-      /\b(api[_-]?key|access[_-]?token|refresh[_-]?token|password|secret)\s*[:=]\s*["']?[A-Za-z0-9._~+/-]{8,}["']?/gi,
-      "$1=[REDACTED]",
-    );
-}
-
 function isOpaqueBlob(text: string): boolean {
   const trimmed = text.trim();
   if (/^data:[^;,]+;base64,/i.test(trimmed)) {
@@ -254,7 +242,7 @@ function isOpaqueBlob(text: string): boolean {
 
 function extractTextBlocks(content: unknown): string[] {
   if (typeof content === "string") {
-    return [content];
+    return isOpaqueBlob(content) ? [] : [content];
   }
   if (!Array.isArray(content)) {
     return [];

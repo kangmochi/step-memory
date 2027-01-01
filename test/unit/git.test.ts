@@ -113,3 +113,31 @@ test("extractWorkingDiff combines staged, unstaged, and untracked changes", (t) 
   assert.equal(bounded.truncated, true);
   assert.match(bounded.diff, /truncated/);
 });
+
+test("incremental history selects the oldest pending commit when maxCommits is one", (t) => {
+  const repo = makeTempDirectory(t, "stepmemory-git-pagination-");
+  initGitRepository(repo);
+  writeFileSync(join(repo, "value.ts"), "export const value = 0;\n");
+  git(repo, ["add", "-A"]);
+  git(repo, ["commit", "-m", "chore: baseline"]);
+  const baseline = git(repo, ["rev-parse", "HEAD"]).trim();
+
+  for (let value = 1; value <= 3; value += 1) {
+    writeFileSync(join(repo, "value.ts"), `export const value = ${value};\n`);
+    git(repo, ["add", "-A"]);
+    git(repo, ["commit", "-m", `chore: update ${value}`]);
+  }
+
+  const first = extractGitHistory(repo, { sinceCommit: baseline, maxCommits: 1 });
+  assert.deepEqual(first.map((commit) => commit.subject), ["chore: update 1"]);
+  const second = extractGitHistory(repo, {
+    sinceCommit: first[0]?.sha,
+    maxCommits: 1,
+  });
+  assert.deepEqual(second.map((commit) => commit.subject), ["chore: update 2"]);
+  const third = extractGitHistory(repo, {
+    sinceCommit: second[0]?.sha,
+    maxCommits: 1,
+  });
+  assert.deepEqual(third.map((commit) => commit.subject), ["chore: update 3"]);
+});

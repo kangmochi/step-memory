@@ -416,6 +416,34 @@ test("request timeout is reported cleanly", async () => {
   });
 });
 
+test("response-body stalls remain covered by the request timeout", async () => {
+  const stalledBody = () =>
+    new Response(new ReadableStream<Uint8Array>({ start() {} }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  const pingClient = makeClient(async () => stalledBody(), { requestTimeoutMs: 5 });
+  await assert.rejects(pingClient.pingApi(), (error: unknown) => {
+    assert.ok(error instanceof Step5Error);
+    assert.equal(error.code, "TIMEOUT");
+    return true;
+  });
+
+  const errorClient = makeClient(
+    async () =>
+      new Response(new ReadableStream<Uint8Array>({ start() {} }), {
+        status: 500,
+        headers: { "content-type": "text/plain" },
+      }),
+    { requestTimeoutMs: 5, maxRetries: 0 },
+  );
+  await assert.rejects(errorClient.distillMemories("source"), (error: unknown) => {
+    assert.ok(error instanceof Step5Error);
+    assert.equal(error.code, "TIMEOUT");
+    return true;
+  });
+});
+
 test("pingApi uses chat completions and never returns credentials", async () => {
   const { fetchImpl, requests } = mockFetchSequence([completionResponse("OK")]);
   const result = await makeClient(fetchImpl).pingApi();

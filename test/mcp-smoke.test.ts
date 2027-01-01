@@ -268,6 +268,12 @@ test("all six MCP tools are listed and callable over real stdio", { timeout: 20_
       assert.ok(isRecord(tool));
       assert.ok(isRecord(tool.inputSchema));
       assert.equal(tool.inputSchema.additionalProperties, false);
+      assert.ok(isRecord(tool.annotations));
+      assert.equal(
+        tool.annotations.readOnlyHint,
+        tool.name === "memory_status",
+        `${tool.name} has an incorrect readOnlyHint.`,
+      );
     }
 
     const status = await callTool(3, "memory_status", {

@@ -258,11 +258,17 @@ export function extractGitHistory(
   const range = options.sinceCommit
     ? `${resolveCommitish(repoRoot, options.sinceCommit)}..HEAD`
     : "HEAD";
-  const shas = git(repoRoot, ["rev-list", "--max-count", String(maxCommits), range, "--"])
-    .trim()
-    .split(/\r?\n/)
-    .filter(Boolean)
-    .reverse();
+  const shas = options.sinceCommit
+    ? git(repoRoot, ["rev-list", "--reverse", range, "--"])
+        .trim()
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .slice(0, maxCommits)
+    : git(repoRoot, ["rev-list", "--max-count", String(maxCommits), range, "--"])
+        .trim()
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .reverse();
   const tempDir = mkdtempSync(join(tmpdir(), "stepmemory-git-history-"));
 
   try {

@@ -34,7 +34,12 @@ import type {
 } from "../llm/schemas.js";
 import type { DistillationSource } from "../llm/prompts.js";
 import { generateHtmlReport } from "../report/html-report.js";
-import { STEPMEMORY_END, STEPMEMORY_START, syncAgentsMd } from "../store/agents-sync.js";
+import { redactSecrets } from "../security/redact.js";
+import {
+  STEPMEMORY_END,
+  STEPMEMORY_START,
+  syncAgentsMd,
+} from "../store/agents-sync.js";
 import {
   appendRunRecord,
   createMemoryDatabase,
@@ -155,14 +160,7 @@ function safeErrorMessage(error: unknown, apiKey: string | undefined): string {
       : error instanceof Error
         ? error.message
         : "Unknown StepMemory error.";
-  const redacted = message
-    .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, "[REDACTED]")
-    .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, "Bearer [REDACTED]")
-    .replace(
-      /\b(api[_-]?key|access[_-]?token|refresh[_-]?token|password|secret)\s*[:=]\s*["']?[A-Za-z0-9._~+/-]{8,}["']?/gi,
-      "$1=[REDACTED]",
-    );
-  return apiKey ? redacted.replaceAll(apiKey, "[REDACTED]") : redacted;
+  return redactSecrets(message, apiKey ? [apiKey] : []);
 }
 
 function result(markdown: string, structuredContent: Record<string, unknown>): CallToolResult {
@@ -207,19 +205,25 @@ function loadDatabase(path: string): MemoryDatabase {
   return createMemoryDatabase(path, repoName);
 }
 
-function formatCommits(commits: GitCommit[]): string {
-  return commits
+function formatCommits(commits: GitCommit[], extraSecrets: readonly string[] = []): string {
+  return redactSecrets(
+    commits
     .map(
       (commit) =>
         `Full commit SHA: ${commit.sha}\nAbbreviated commit SHA: ${commit.shortSha}\nDate: ${commit.date}\nSubject: ${commit.subject}\nBody: ${commit.body}\nChanged files: ${commit.files.join(", ")}\nDiff:\n${commit.patch}`,
     )
-    .join("\n\n");
+    .join("\n\n"),
+    extraSecrets,
+  );
 }
 
-function formatSessions(sessions: SessionExcerpt[]): string {
-  return sessions
+function formatSessions(sessions: SessionExcerpt[], extraSecrets: readonly string[] = []): string {
+  return redactSecrets(
+    sessions
     .map((session) => `Session: ${session.sessionId}\nTimestamp: ${session.timestamp}\n${session.content}`)
-    .join("\n\n");
+    .join("\n\n"),
+    extraSecrets,
+  );
 }
 
 function citationBackedMemoryIds(database: MemoryDatabase): string[] {
@@ -280,9 +284,23 @@ function guardMarkdown(report: GuardReport): string {
   return lines.join("\n");
 }
 
+function normalizeGroundPath(value: string): string {
+  return value.replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase();
+}
+
+function normalizeDiffText(value: string): string {
+  return value
+    .split(/\r?\n/)
+    .map((line) => line.trim().replace(/^[+-](?=\S)/, ""))
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function groundGuardResult(
   database: MemoryDatabase,
   diffFiles: string[],
+  diff: string,
   step5: Step5Result<RegressionGuardResponse>,
 ): GroundedGuard {
   const active = new Map(
@@ -292,7 +310,8 @@ function groundGuardResult(
   );
   const violations: GuardViolation[] = [];
   const ungroundedReferences: GroundedGuard["ungroundedReferences"] = [];
-  const normalizedDiffFiles = new Set(diffFiles.map((file) => file.replace(/\\/g, "/").toLowerCase()));
+  const normalizedDiffFiles = new Set(diffFiles.map(normalizeGroundPath));
+  const normalizedDiff = normalizeDiffText(diff);
 
   for (const violation of step5.data.violations as RegressionGuardViolation[]) {
     const memory = active.get(violation.memory_id);
@@ -314,16 +333,24 @@ function groundGuardResult(
       });
       continue;
     }
-    const normalizedFile = violation.file.replace(/\\/g, "/").toLowerCase();
-    const fileKnown =
-      normalizedDiffFiles.has(normalizedFile) ||
-      memory.files.some((file) => file.replace(/\\/g, "/").toLowerCase() === normalizedFile);
+    const normalizedFile = normalizeGroundPath(violation.file);
+    const fileKnown = normalizedDiffFiles.has(normalizedFile);
     if (!fileKnown) {
       ungroundedReferences.push({
         memoryId: memory.id,
-        reason: `File ${violation.file} is not present in the diff or memory.`,
+        reason: `File ${violation.file} is not present in the inspected diff.`,
       });
       continue;
+    }
+    if (violation.diff_excerpt.trim() !== "") {
+      const normalizedExcerpt = normalizeDiffText(violation.diff_excerpt);
+      if (!normalizedExcerpt || !normalizedDiff.includes(normalizedExcerpt)) {
+        ungroundedReferences.push({
+          memoryId: memory.id,
+          reason: `Diff excerpt for ${violation.file} is not present in the inspected diff.`,
+        });
+        continue;
+      }
     }
     violations.push({
       memoryId: memory.id,
@@ -349,14 +376,21 @@ function groundGuardResult(
     (violation) => violation.severity === "critical" || violation.severity === "high",
   );
   let verdict = step5.data.verdict;
-  if (verdict === "BLOCK" && !hasSevereViolation) {
-    verdict = violations.length > 0 ? "WARN" : "PASS";
+  const droppedAllUnverified =
+    (step5.data.verdict === "BLOCK" || step5.data.verdict === "WARN") &&
+    step5.data.violations.length > 0 &&
+    violations.length === 0 &&
+    ungroundedReferences.length > 0;
+  if (hasSevereViolation) {
+    verdict = "BLOCK";
+  } else if (droppedAllUnverified || verdict === "BLOCK") {
+    verdict = "WARN";
   } else if (verdict === "PASS" && violations.length > 0) {
-    verdict = hasSevereViolation ? "BLOCK" : "WARN";
+    verdict = "WARN";
   }
   const groundingNote =
     ungroundedReferences.length > 0
-      ? ` Dropped ${ungroundedReferences.length} ungrounded reference${ungroundedReferences.length === 1 ? "" : "s"}.`
+      ? ` Dropped ${ungroundedReferences.length} ungrounded reference${ungroundedReferences.length === 1 ? "" : "s"}.${droppedAllUnverified ? " Grounding dropped all unverified citations; verdict held at WARN." : ""}`
       : "";
   return {
     report: {
@@ -454,17 +488,27 @@ export function createMemoryToolHandlers(dependencies: ToolDependencies): Memory
 
       if (commits.length === 0 && sessions.length === 0 && !input.forceFull) {
         const citationIds = citationBackedMemoryIds(database);
+        let agentsMdUpdated = false;
+        const warnings: string[] = [];
+        if (input.updateAgentsMd && database.memories.length > 0) {
+          try {
+            agentsMdUpdated = syncAgentsMd(path, database).changed;
+          } catch (error) {
+            warnings.push(safeErrorMessage(error, dependencies.config.apiKey));
+          }
+        }
         return result(
-          `## StepMemory sync\n\nAlready up to date at \`${gitInfo.headCommit}\`.\n\n${syncSummaryLines(database, false).join("\n")}`,
+          `## StepMemory sync\n\nAlready up to date at \`${database.lastSyncedCommit ?? gitInfo.headCommit}\`.\n\n${syncSummaryLines(database, agentsMdUpdated).join("\n")}`,
           {
             status: "up-to-date",
             projectPath: path,
-            lastSyncedCommit: gitInfo.headCommit,
+            lastSyncedCommit: database.lastSyncedCommit ?? gitInfo.headCommit,
             newCommits: 0,
             newSessions: 0,
             totalMemories: database.memories.length,
             citationBackedMemoryIds: citationIds,
-            agentsMdUpdated: false,
+            agentsMdUpdated,
+            warnings,
           },
         );
       }
@@ -476,22 +520,35 @@ export function createMemoryToolHandlers(dependencies: ToolDependencies): Memory
         );
       }
 
+      const extraSecrets = dependencies.config.apiKey ? [dependencies.config.apiKey] : [];
       const timestamp = now();
       const step5 = await dependencies.step5.distillMemories({
-        gitHistory: formatCommits(commits),
-        sessionExcerpts: formatSessions(sessions),
+        gitHistory: formatCommits(commits, extraSecrets),
+        sessionExcerpts: formatSessions(sessions, extraSecrets),
       });
-      const allowedCommits = listGitCommitShas(path);
+      const allowedCommits = commits.map((commit) => commit.sha);
       const allowedSessions = new Set(sessions.map((session) => session.sessionId));
+      const batchFiles = new Set(
+        commits.flatMap((commit) => commit.files).map(normalizeGroundPath),
+      );
+      const sourceText = [
+        ...commits.flatMap((commit) => [commit.subject, commit.body, commit.patch]),
+        ...sessions.map((session) => session.content),
+      ].join("\n");
       const incoming: MemoryItem[] = step5.data.memories.map((memory) => ({
         id: "MEM-001",
-        title: memory.title,
+        title: redactSecrets(memory.title, extraSecrets),
         category: memory.category,
         severity: memory.severity,
-        rule: memory.rule,
-        rationale: memory.rationale,
-        files: memory.files,
-        symbols: memory.symbols,
+        rule: redactSecrets(memory.rule, extraSecrets),
+        rationale: redactSecrets(memory.rationale, extraSecrets),
+        files: memory.files
+          .filter((file) => commits.length === 0 || batchFiles.has(normalizeGroundPath(file)))
+          .map((file) => redactSecrets(file, extraSecrets)),
+        symbols: memory.symbols
+          .filter((symbol) => sourceText.includes(symbol))
+          .map((symbol) => redactSecrets(symbol, extraSecrets))
+          .filter((symbol) => !symbol.includes("[REDACTED]")),
         evidenceCommits: [
           ...new Set(
             memory.evidence_commits
@@ -502,7 +559,7 @@ export function createMemoryToolHandlers(dependencies: ToolDependencies): Memory
         evidenceSessions: memory.evidence_sessions.filter((sessionId) =>
           allowedSessions.has(sessionId),
         ),
-        antiPatterns: memory.anti_patterns,
+        antiPatterns: memory.anti_patterns.map((pattern) => redactSecrets(pattern, extraSecrets)),
         status: "active",
         createdAt: timestamp,
         updatedAt: timestamp,
@@ -521,7 +578,7 @@ export function createMemoryToolHandlers(dependencies: ToolDependencies): Memory
         database.lastSyncedSessionTs,
       );
       database.memories = merged;
-      database.lastSyncedCommit = gitInfo.headCommit;
+      database.lastSyncedCommit = commits.at(-1)?.sha ?? database.lastSyncedCommit;
       database.lastSyncedSessionTs = latestSessionTs;
       database.updatedAt = timestamp;
       saveMemoryDatabase(path, database);
@@ -713,7 +770,9 @@ export function createMemoryToolHandlers(dependencies: ToolDependencies): Memory
         );
       }
 
-      const heuristic = runHeuristicGuard(database, working.diff);
+      const extraSecrets = dependencies.config.apiKey ? [dependencies.config.apiKey] : [];
+      const inspectedDiff = redactSecrets(working.diff, extraSecrets);
+      const heuristic = runHeuristicGuard(database, inspectedDiff);
       if (input.mode === "heuristic") {
         appendRunRecord(
           path,
@@ -752,7 +811,7 @@ export function createMemoryToolHandlers(dependencies: ToolDependencies): Memory
 
       let step5: Step5Result<RegressionGuardResponse>;
       try {
-        step5 = await dependencies.step5.checkRegression(database, working.diff);
+        step5 = await dependencies.step5.checkRegression(database, inspectedDiff);
       } catch (error) {
         if (input.mode === "compare") {
           return result(guardMarkdown(heuristic), {
@@ -771,7 +830,7 @@ export function createMemoryToolHandlers(dependencies: ToolDependencies): Memory
         }
         return errorResult(error, dependencies.config.apiKey);
       }
-      const grounded = groundGuardResult(database, working.files, step5);
+      const grounded = groundGuardResult(database, working.files, inspectedDiff, step5);
       appendRunRecord(
         path,
         runRecord(
@@ -812,10 +871,22 @@ export function createMemoryToolHandlers(dependencies: ToolDependencies): Memory
           },
         );
       }
-      return result(guardMarkdown(grounded.report), {
+      const heuristicConflict =
+        heuristic.verdict === "BLOCK" && grounded.report.verdict === "PASS";
+      const report = heuristicConflict
+        ? {
+            ...grounded.report,
+            summary: `${grounded.report.summary} Heuristic conflict: heuristic BLOCK, Step 5 PASS; Step 5 verdict retained.`,
+          }
+        : grounded.report;
+      return result(guardMarkdown(report), {
         mode: "step5",
-        ...grounded.report,
+        ...report,
         ungroundedReferences: grounded.ungroundedReferences,
+        heuristicConflict,
+        heuristicNote: heuristicConflict
+          ? "Heuristic BLOCK conflicts with Step 5 PASS; Step 5 verdict retained."
+          : undefined,
         usage: step5.usage,
         cachedTokens: step5.usage.cachedTokens,
         estimatedCostUsd: step5.estimatedCostUsd,
@@ -831,6 +902,14 @@ export function createMemoryToolHandlers(dependencies: ToolDependencies): Memory
       const path = projectPath(input.projectPath);
       const database = loadDatabase(path);
       const timestamp = now();
+      let evidenceCommit = input.evidenceCommit;
+      if (evidenceCommit && isGitRepository(path)) {
+        const resolved = resolveCommitSha(evidenceCommit, listGitCommitShas(path));
+        if (!resolved) {
+          throw new Error("evidenceCommit is not an observed commit in this Git repository.");
+        }
+        evidenceCommit = resolved;
+      }
       const previousIds = new Set(database.memories.map((memory) => memory.id));
       const merged = mergeMemories(database.memories, [
         {
@@ -842,7 +921,7 @@ export function createMemoryToolHandlers(dependencies: ToolDependencies): Memory
           rationale: input.rationale,
           files: input.files,
           symbols: input.symbols,
-          evidenceCommits: input.evidenceCommit ? [input.evidenceCommit] : [],
+          evidenceCommits: evidenceCommit ? [evidenceCommit] : [],
           evidenceSessions: [],
           antiPatterns: input.antiPatterns,
           status: "active",
@@ -1042,7 +1121,7 @@ export function registerMemoryTools(
       description:
         "Rank local memories and optionally synthesize a citation-backed recall brief with Step 5.",
       inputSchema: MemoryRecallInputSchema,
-      annotations: { ...annotations, readOnlyHint: true },
+      annotations,
     },
     handlers.memoryRecall,
   );
@@ -1053,7 +1132,7 @@ export function registerMemoryTools(
       description:
         "Run Step 5, deterministic heuristic, or side-by-side regression checks against the current Git diff.",
       inputSchema: MemoryCheckInputSchema,
-      annotations: { ...annotations, readOnlyHint: true },
+      annotations,
     },
     handlers.memoryCheck,
   );
@@ -1075,7 +1154,7 @@ export function registerMemoryTools(
       description:
         "Generate a self-contained HTML report that can be published directly with Step Code's steppage tools.",
       inputSchema: MemoryExportReportInputSchema,
-      annotations: { ...annotations, readOnlyHint: true },
+      annotations,
     },
     handlers.memoryExportReport,
   );

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, symlinkSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
 import {
   calculateDashboardMetrics,
@@ -50,6 +51,7 @@ test("dashboard HTML is self-contained and includes interactive controls", (t) =
         files: ["src/store/memory-store.ts"],
         symbols: ["saveMemoryDatabase"],
         evidenceCommits: [commit],
+        evidenceSessions: ["/local/private/session.jsonl"],
       }),
     ],
     project,
@@ -95,6 +97,44 @@ test("dashboard HTML is self-contained and includes interactive controls", (t) =
   assert.equal(data.database.memories.length, 1);
   assert.equal(data.runs.length, 1);
   assert.equal(data.metrics.activeMemories, 1);
+  assert.equal("projectRoot" in data.database, false);
+  assert.equal("evidenceSessions" in (data.database.memories[0] ?? {}), false);
+  assert.equal(html.includes(project), false);
+  assert.equal(html.includes("/local/private/session.jsonl"), false);
+});
+
+test("dashboard report rejects path traversal and symlink escapes", (t) => {
+  const project = makeTempDirectory(t, "stepmemory-html-confined-");
+  const outside = makeTempDirectory(t, "stepmemory-html-outside-");
+  const database = makeDatabase([], project);
+
+  assert.throws(
+    () => generateHtmlReport(project, database, [], "../outside"),
+    /strictly inside/,
+  );
+  assert.throws(
+    () => generateHtmlReport(project, database, [], outside),
+    /strictly inside/,
+  );
+
+  const linkedReports = join(project, "linked-reports");
+  symlinkSync(outside, linkedReports, process.platform === "win32" ? "junction" : "dir");
+  assert.throws(
+    () => generateHtmlReport(project, database, [], "linked-reports"),
+    /symlink|reparse-point/,
+  );
+
+  const reportDirectory = join(project, "reports");
+  mkdirSync(reportDirectory, { recursive: true });
+  symlinkSync(
+    outside,
+    join(reportDirectory, "index.html"),
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  assert.throws(
+    () => generateHtmlReport(project, database, [], "reports"),
+    /symlink|reparse-point/,
+  );
 });
 
 test("dashboard KPI metrics accurately aggregate active memories, guard runs, and cache savings", (t) => {

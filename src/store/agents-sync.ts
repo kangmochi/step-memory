@@ -1,4 +1,5 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { MemoryDatabase, MemoryItem } from "../types.js";
 
@@ -84,6 +85,15 @@ export function syncAgentsMd(
   limit = 25,
 ): AgentsSyncResult {
   const agentsPath = join(resolve(projectPath), "AGENTS.md");
+  try {
+    if (lstatSync(agentsPath).isSymbolicLink()) {
+      throw new Error("AGENTS.md must not be a symlink or reparse point.");
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw error;
+    }
+  }
   let existing = "";
   try {
     existing = readFileSync(agentsPath, "utf8");
@@ -112,7 +122,18 @@ export function syncAgentsMd(
 
   const changed = content !== existing;
   if (changed) {
-    writeFileSync(agentsPath, content, "utf8");
+    const temporaryPath = join(
+      agentsPath,
+      "..",
+      `.AGENTS.md.${process.pid}.${randomUUID()}.tmp`,
+    );
+    try {
+      writeFileSync(temporaryPath, content, { encoding: "utf8", flag: "wx" });
+      renameSync(temporaryPath, agentsPath);
+    } catch (error) {
+      rmSync(temporaryPath, { force: true });
+      throw error;
+    }
   }
   return { changed, content };
 }
