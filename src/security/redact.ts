@@ -8,7 +8,7 @@ const AWS_KEY_PATTERN = /\bAKIA[0-9A-Z]{16}\b/g;
 const ASSIGNMENT_PATTERN =
   /\b([A-Za-z0-9_]*?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|password|secret))\s*[:=]\s*["']?[A-Za-z0-9._~+/-]{8,}["']?/gi;
 const JSON_SECRET_PATTERN =
-  /("(?:api[_-]?key|apiKey|access[_-]?token|accessToken|refresh[_-]?token|refreshToken|password|secret)"\s*:\s*")[^"]{8,}(")/gi;
+  /("[A-Za-z0-9_-]*?(?:api[_-]?key|apiKey|access[_-]?token|accessToken|refresh[_-]?token|refreshToken|auth[_-]?token|authToken|password|secret)"\s*:\s*")[^"]{8,}(")/gi;
 
 export function redactSecrets(text: string, extraSecrets: readonly string[] = []): string {
   let redacted = text

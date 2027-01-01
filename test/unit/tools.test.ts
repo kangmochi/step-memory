@@ -278,7 +278,7 @@ test("memory_sync redacts secrets and grounds files, symbols, and commits to the
             title: `Protect ${API_KEY}`,
             category: "invariant",
             severity: "high",
-            rule: "Never print github_pat_abcdefghijklmnopqrstuvwxyz.",
+            rule: 'Never print github_pat_abcdefghijklmnopqrstuvwxyz or {"STEPFUN_API_KEY":"syncsecretvalue"}.',
             rationale: `Rotate ${API_KEY} after exposure.`,
             files: ["src/app.ts", "src/not-touched.ts"],
             symbols: ["value", "notInSource"],
@@ -310,7 +310,7 @@ test("memory_sync redacts secrets and grounds files, symbols, and commits to the
   assert.deepEqual(stored?.evidenceCommits, [batchSha]);
   assert.deepEqual(stored?.files, ["src/app.ts"]);
   assert.deepEqual(stored?.symbols, ["value"]);
-  assert.doesNotMatch(JSON.stringify(stored), /stepmemory-tools-test-key|abcdefghijklmnopqrstuvwxyz/);
+  assert.doesNotMatch(JSON.stringify(stored), /stepmemory-tools-test-key|abcdefghijklmnopqrstuvwxyz|syncsecretvalue/);
   assert.match(JSON.stringify(stored), /REDACTED/);
 });
 
@@ -394,7 +394,13 @@ test("memory_sync keeps session-only files while filtering symbols to session so
               severity: "medium",
               rule: "Keep the exported value stable.",
               rationale: "The session recorded a stable contract.",
-              files: ["src/app.ts"],
+              files: [
+                "src/app.ts",
+                "src/mentioned-only.ts",
+                "src/fabricated.ts",
+                "../outside.ts",
+                join(repo, "src", "app.ts"),
+              ],
               symbols: ["value", "notInSession"],
               evidence_commits: [sha],
               evidence_sessions: ["session-only"],
@@ -411,7 +417,7 @@ test("memory_sync keeps session-only files while filtering symbols to session so
         source: "project",
         projectMatched: true,
         timestamp: "2026-02-01T01:00:00.000Z",
-        content: "The exported value must remain stable.",
+        content: "The exported value must remain stable. src/mentioned-only.ts is session-only context.",
         truncated: false,
       },
     ],
@@ -419,7 +425,7 @@ test("memory_sync keeps session-only files while filtering symbols to session so
   });
   await handlers.memorySync(MemorySyncInputSchema.parse({ projectPath: repo, includeSessions: true }));
   const stored = loadMemoryDatabase(repo)?.memories[0];
-  assert.deepEqual(stored?.files, ["src/app.ts"]);
+  assert.deepEqual(stored?.files, ["src/app.ts", "src/mentioned-only.ts"]);
   assert.deepEqual(stored?.symbols, ["value"]);
   assert.deepEqual(stored?.evidenceCommits, []);
   assert.deepEqual(stored?.evidenceSessions, ["session-only"]);
@@ -483,6 +489,32 @@ test("memory_record rejects fabricated commit SHAs in Git repositories", async (
     /not an observed commit/,
   );
   assert.equal(loadMemoryDatabase(repo), null);
+});
+
+test("memory_record redacts quoted secrets from manual text fields", async (t) => {
+  const project = makeTempDirectory(t, "stepmemory-tools-record-redaction-");
+  const handlers = createMemoryToolHandlers({
+    config: { apiKey: API_KEY, baseUrl: "https://example.invalid/v1", model: "step-5" },
+    step5: mockStep5(),
+    now: () => NOW,
+    extractSessions: () => [],
+    countSessions: () => 0,
+  });
+  const output = structured<{ memory: { title: string; rule: string; rationale: string; antiPatterns: string[] } }>(
+    await handlers.memoryRecord(
+      MemoryRecordInputSchema.parse({
+        projectPath: project,
+        title: 'Protect {"STEPFUN_API_KEY":"manualsecretvalue"}',
+        category: "invariant",
+        severity: "high",
+        rule: `Never print ${API_KEY}.`,
+        rationale: 'Rotate {"STEPMEMORY_API_KEY":"manualrationalesecret"}.',
+        antiPatterns: ['console.log("STEP_API_KEY=manualpatternsecret")'],
+      }),
+    ),
+  );
+  assert.doesNotMatch(JSON.stringify(output.memory), /manualsecretvalue|manualrationalesecret|manualpatternsecret|stepmemory-tools-test-key/);
+  assert.match(JSON.stringify(output.memory), /REDACTED/);
 });
 
 test("memory_recall uses Step 5 when configured and falls back locally without a key", async (t) => {
@@ -792,6 +824,95 @@ test("memory_check drops ungrounded files and excerpts and fails closed at WARN"
   assert.deepEqual(output.violations, []);
   assert.equal(output.ungroundedReferences.length, 2);
   assert.match(output.summary, /Grounding dropped all unverified citations/);
+});
+
+test("memory_check rejects cross-file, empty, and uncited excerpts for commit-backed memories", async (t) => {
+  const { repo, sha: baseline } = createRepo(t, "src/a.ts");
+  writeFileSync(join(repo, "src", "a.ts"), "export const a = 1;\n");
+  writeFileSync(join(repo, "src", "b.ts"), "export const b = 1;\n");
+  git(repo, ["add", "-A"]);
+  git(repo, ["commit", "-m", "feat: add second file"]);
+  const sha = git(repo, ["rev-parse", "HEAD"]).trim();
+  assert.notEqual(sha, baseline);
+  const database = createMemoryDatabase(repo, "repo", NOW);
+  database.memories.push(
+    makeMemory({
+      files: ["src/a.ts", "src/b.ts"],
+      symbols: ["a", "b"],
+      evidenceCommits: [sha],
+      antiPatterns: [],
+    }),
+  );
+  saveMemoryDatabase(repo, database);
+  writeFileSync(join(repo, "src", "a.ts"), "export const a = 2;\n");
+  writeFileSync(join(repo, "src", "b.ts"), "export const b = 2;\n");
+  const step5 = mockStep5({
+    checkRegression: async () =>
+      llmResult<RegressionGuardResponse>({
+        verdict: "BLOCK",
+        summary: "Mixed grounded and ungrounded violations.",
+        checked_files: ["src/a.ts", "src/b.ts"],
+        violations: [
+          {
+            memory_id: "MEM-001",
+            severity: "high",
+            file: "src/a.ts",
+            diff_excerpt: "-export const b = 1;",
+            violated_rule: "Do not remove protected exports.",
+            evidence_commit: sha,
+            reason: "Cross-file excerpt.",
+            suggested_fix: "Ignore.",
+          },
+          {
+            memory_id: "MEM-001",
+            severity: "high",
+            file: "src/a.ts",
+            diff_excerpt: "",
+            violated_rule: "Do not remove protected exports.",
+            evidence_commit: sha,
+            reason: "Empty excerpt.",
+            suggested_fix: "Ignore.",
+          },
+          {
+            memory_id: "MEM-001",
+            severity: "high",
+            file: "src/a.ts",
+            diff_excerpt: "-export const a = 1;",
+            violated_rule: "Do not remove protected exports.",
+            evidence_commit: "",
+            reason: "Missing explicit citation.",
+            suggested_fix: "Ignore.",
+          },
+          {
+            memory_id: "MEM-001",
+            severity: "high",
+            file: "src/a.ts",
+            diff_excerpt: "-export const a = 1;",
+            violated_rule: "Do not remove protected exports.",
+            evidence_commit: sha,
+            reason: "Grounded per-file excerpt.",
+            suggested_fix: "Restore the export.",
+          },
+        ],
+      }),
+  });
+  const handlers = createMemoryToolHandlers({
+    config: { apiKey: API_KEY, baseUrl: "https://example.invalid/v1", model: "step-5" },
+    step5,
+    now: () => NOW,
+    extractSessions: () => [],
+    countSessions: () => 0,
+  });
+  const output = structured<{
+    verdict: string;
+    violations: Array<{ evidenceCommit: string; diffExcerpt: string }>;
+    ungroundedReferences: unknown[];
+  }>(await handlers.memoryCheck(MemoryCheckInputSchema.parse({ projectPath: repo, mode: "step5" })));
+  assert.equal(output.verdict, "BLOCK");
+  assert.equal(output.violations.length, 1);
+  assert.equal(output.violations[0]?.evidenceCommit, sha);
+  assert.equal(output.violations[0]?.diffExcerpt, "-export const a = 1;");
+  assert.equal(output.ungroundedReferences.length, 3);
 });
 
 test("memory_check escalates grounded severe violations from WARN to BLOCK", async (t) => {

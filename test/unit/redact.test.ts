@@ -34,6 +34,11 @@ test("redactSecrets scrubs quoted JSON fields and literal extra secrets", () => 
     apiKey: "json-api-key-value",
     accessToken: "json-access-token-value",
     nested: { password: "json-password-value" },
+    STEPFUN_API_KEY: "prefixed-stepfun-value",
+    STEPMEMORY_API_KEY: "prefixed-stepmemory-value",
+    STEP_API_KEY: "prefixed-step-value",
+    clientSecret: "prefixed-client-secret-value",
+    authToken: "prefixed-auth-token-value",
     note: `active=${literal}`,
   });
 
@@ -41,6 +46,11 @@ test("redactSecrets scrubs quoted JSON fields and literal extra secrets", () => 
   assert.match(redacted, /"apiKey":"\[REDACTED\]"/);
   assert.match(redacted, /"accessToken":"\[REDACTED\]"/);
   assert.match(redacted, /"password":"\[REDACTED\]"/);
-  assert.doesNotMatch(redacted, /json-api-key-value|json-access-token-value|json-password-value/);
+  assert.match(redacted, /"STEPFUN_API_KEY":"\[REDACTED\]"/);
+  assert.match(redacted, /"STEPMEMORY_API_KEY":"\[REDACTED\]"/);
+  assert.match(redacted, /"STEP_API_KEY":"\[REDACTED\]"/);
+  assert.match(redacted, /"clientSecret":"\[REDACTED\]"/);
+  assert.match(redacted, /"authToken":"\[REDACTED\]"/);
+  assert.doesNotMatch(redacted, /json-api-key-value|json-access-token-value|json-password-value|prefixed-stepfun-value|prefixed-stepmemory-value|prefixed-step-value|prefixed-client-secret-value|prefixed-auth-token-value/);
   assert.doesNotMatch(redacted, /literal-active-key-value/);
 });

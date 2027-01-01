@@ -202,3 +202,5 @@ npm run test:live
 ### Live benchmark catch, fix & retest
 
 The first live `npm run test:live` run on `50ed3d6` caught a real commit-SHA grounding edge case: the benchmark required exact full-SHA equality, while production grounding rejected backticked short-SHA citations. The failure was diagnosed and fixed in `0aba69c` with canonical SHA normalization, clearer fix-commit prompt guidance, and richer benchmark diagnostics. All **52/52** offline tests passed at that point, and the immediate live retest passed **4/4** cases against `https://api.stepfun.ai/v1`.
+
+A final security hardening pass tightens quoted-secret scrubbing, per-file diff-excerpt grounding, and public report sanitization; the offline suite now passes **71/71** tests.

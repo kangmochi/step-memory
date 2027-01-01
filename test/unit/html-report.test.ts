@@ -137,6 +137,32 @@ test("dashboard report rejects path traversal and symlink escapes", (t) => {
   );
 });
 
+test("dashboard sanitizes public file paths and quoted secrets", (t) => {
+  const project = makeTempDirectory(t, "stepmemory-html-sanitized-");
+  const database = makeDatabase(
+    [
+      makeMemory({
+        title: 'Protect {"STEPFUN_API_KEY":"reportsecretvalue"}',
+        rule: 'Never print {"STEPMEMORY_API_KEY":"reportrulesecret"}.',
+        rationale: 'Rotate {"STEP_API_KEY":"reportrationalesecret"}.',
+        files: ["src/safe.ts", join(project, "private.ts"), "../outside.ts"],
+        symbols: ["safeSymbol"],
+        antiPatterns: ['console.log("clientSecret=reportpatternsecret")'],
+      }),
+    ],
+    project,
+  );
+  const result = generateHtmlReport(project, database, []);
+  const html = readFileSync(result.reportPath, "utf8");
+  const data = embeddedData(html);
+  assert.equal(html.includes(project), false);
+  assert.equal(html.includes("../outside.ts"), false);
+  assert.doesNotMatch(html, /reportsecretvalue|reportrulesecret|reportrationalesecret|reportpatternsecret/);
+  assert.match(html, /REDACTED/);
+  assert.deepEqual(data.database.memories[0]?.files, ["src/safe.ts"]);
+  assert.match(String(data.database.memories[0]?.title), /REDACTED/);
+});
+
 test("dashboard KPI metrics accurately aggregate active memories, guard runs, and cache savings", (t) => {
   const project = makeTempDirectory(t, "stepmemory-html-kpis-");
   const database = makeDatabase(

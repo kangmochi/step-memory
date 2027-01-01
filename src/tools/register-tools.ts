@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { readFileSync, statSync } from "node:fs";
-import { basename, resolve } from "node:path";
+import { readFileSync, realpathSync, statSync } from "node:fs";
+import { basename, isAbsolute, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import type { MemoryConfig } from "../config.js";
 import { resolveConfig } from "../config.js";
@@ -288,6 +288,82 @@ function normalizeGroundPath(value: string): string {
   return value.replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase();
 }
 
+function isSafeRelativeFilePath(value: string): boolean {
+  const normalized = value.replace(/\\/g, "/");
+  return (
+    normalized.length > 0 &&
+    !normalized.startsWith("/") &&
+    !/^[A-Za-z]:\//.test(normalized) &&
+    !normalized.split("/").includes("..")
+  );
+}
+
+function fileExistsInsideProject(projectPath: string, filePath: string): boolean {
+  if (!isSafeRelativeFilePath(filePath)) {
+    return false;
+  }
+  try {
+    const root = realpathSync(projectPath);
+    const candidate = realpathSync(resolve(projectPath, filePath));
+    const rel = relative(root, candidate);
+    return (
+      rel !== "" &&
+      rel !== ".." &&
+      !rel.startsWith(`..${sep}`) &&
+      !isAbsolute(rel) &&
+      statSync(candidate).isFile()
+    );
+  } catch {
+    return false;
+  }
+}
+
+function sessionFileIsGrounded(projectPath: string, filePath: string, sourceText: string): boolean {
+  if (!isSafeRelativeFilePath(filePath)) {
+    return false;
+  }
+  const normalized = filePath.replace(/\\/g, "/");
+  return (
+    sourceText.includes(filePath) ||
+    sourceText.replace(/\\/g, "/").includes(normalized) ||
+    fileExistsInsideProject(projectPath, filePath)
+  );
+}
+
+function parseDiffSections(diff: string): Map<string, string> {
+  const sections = new Map<string, string[]>();
+  let current: string | null = null;
+  for (const line of diff.split(/\r?\n/)) {
+    const header = /^diff --git a\/(.+?) b\/(.+)$/.exec(line);
+    if (header) {
+      current = normalizeGroundPath(header[2] ?? header[1] ?? "");
+      if (!sections.has(current)) {
+        sections.set(current, []);
+      }
+      sections.get(current)?.push(line);
+      continue;
+    }
+    const newFile = /^\+\+\+ b\/(.+)$/.exec(line);
+    if (newFile) {
+      const path = normalizeGroundPath(newFile[1] ?? "");
+      if (path && path !== current) {
+        current = path;
+        if (!sections.has(current)) {
+          sections.set(current, []);
+        }
+      }
+      if (current) {
+        sections.get(current)?.push(line);
+      }
+      continue;
+    }
+    if (current) {
+      sections.get(current)?.push(line);
+    }
+  }
+  return new Map([...sections].map(([path, lines]) => [path, lines.join("\n")]));
+}
+
 function normalizeDiffText(value: string): string {
   return value
     .split(/\r?\n/)
@@ -311,7 +387,9 @@ function groundGuardResult(
   const violations: GuardViolation[] = [];
   const ungroundedReferences: GroundedGuard["ungroundedReferences"] = [];
   const normalizedDiffFiles = new Set(diffFiles.map(normalizeGroundPath));
-  const normalizedDiff = normalizeDiffText(diff);
+  const normalizedDiffSections = new Map(
+    [...parseDiffSections(diff)].map(([path, section]) => [path, normalizeDiffText(section)]),
+  );
 
   for (const violation of step5.data.violations as RegressionGuardViolation[]) {
     const memory = active.get(violation.memory_id);
@@ -322,9 +400,16 @@ function groundGuardResult(
       });
       continue;
     }
+    if (memory.evidenceCommits.length > 0 && violation.evidence_commit.trim() === "") {
+      ungroundedReferences.push({
+        memoryId: memory.id,
+        reason: "Commit-backed memory requires an explicit evidence commit citation.",
+      });
+      continue;
+    }
     const evidenceCommit = violation.evidence_commit
       ? resolveCommitSha(violation.evidence_commit, memory.evidenceCommits)
-      : (memory.evidenceCommits[0] ?? "");
+      : "";
     if (violation.evidence_commit && !evidenceCommit) {
       ungroundedReferences.push({
         memoryId: memory.id,
@@ -342,15 +427,14 @@ function groundGuardResult(
       });
       continue;
     }
-    if (violation.diff_excerpt.trim() !== "") {
-      const normalizedExcerpt = normalizeDiffText(violation.diff_excerpt);
-      if (!normalizedExcerpt || !normalizedDiff.includes(normalizedExcerpt)) {
-        ungroundedReferences.push({
-          memoryId: memory.id,
-          reason: `Diff excerpt for ${violation.file} is not present in the inspected diff.`,
-        });
-        continue;
-      }
+    const normalizedExcerpt = normalizeDiffText(violation.diff_excerpt);
+    const fileSection = normalizedDiffSections.get(normalizedFile);
+    if (!normalizedExcerpt || !fileSection || !fileSection.includes(normalizedExcerpt)) {
+      ungroundedReferences.push({
+        memoryId: memory.id,
+        reason: `Diff excerpt for ${violation.file} is not present in that file's inspected diff section.`,
+      });
+      continue;
     }
     violations.push({
       memoryId: memory.id,
@@ -543,7 +627,11 @@ export function createMemoryToolHandlers(dependencies: ToolDependencies): Memory
         rule: redactSecrets(memory.rule, extraSecrets),
         rationale: redactSecrets(memory.rationale, extraSecrets),
         files: memory.files
-          .filter((file) => commits.length === 0 || batchFiles.has(normalizeGroundPath(file)))
+          .filter((file) =>
+            commits.length === 0
+              ? sessionFileIsGrounded(path, file, sourceText)
+              : batchFiles.has(normalizeGroundPath(file)),
+          )
           .map((file) => redactSecrets(file, extraSecrets)),
         symbols: memory.symbols
           .filter((symbol) => sourceText.includes(symbol))
@@ -911,19 +999,21 @@ export function createMemoryToolHandlers(dependencies: ToolDependencies): Memory
         evidenceCommit = resolved;
       }
       const previousIds = new Set(database.memories.map((memory) => memory.id));
+      const extraSecrets = dependencies.config.apiKey ? [dependencies.config.apiKey] : [];
+      const title = redactSecrets(input.title, extraSecrets);
       const merged = mergeMemories(database.memories, [
         {
           id: "MEM-001",
-          title: input.title,
+          title,
           category: input.category,
           severity: input.severity,
-          rule: input.rule,
-          rationale: input.rationale,
+          rule: redactSecrets(input.rule, extraSecrets),
+          rationale: redactSecrets(input.rationale, extraSecrets),
           files: input.files,
           symbols: input.symbols,
           evidenceCommits: evidenceCommit ? [evidenceCommit] : [],
           evidenceSessions: [],
-          antiPatterns: input.antiPatterns,
+          antiPatterns: input.antiPatterns.map((pattern) => redactSecrets(pattern, extraSecrets)),
           status: "active",
           createdAt: timestamp,
           updatedAt: timestamp,
@@ -931,7 +1021,7 @@ export function createMemoryToolHandlers(dependencies: ToolDependencies): Memory
       ]);
       const recorded =
         merged.find((memory) => !previousIds.has(memory.id)) ??
-        merged.find((memory) => memory.title === input.title) ??
+        merged.find((memory) => memory.title === title) ??
         merged.at(-1);
       if (!recorded) {
         throw new Error("Memory was not persisted.");

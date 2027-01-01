@@ -10,6 +10,7 @@ import { randomUUID } from "node:crypto";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { getGitInfo } from "../ingest/git.js";
 import { resolveConfig } from "../config.js";
+import { redactSecrets } from "../security/redact.js";
 import type {
   GuardVerdict,
   MemoryCategory,
@@ -171,6 +172,7 @@ function safeFileHref(filePath: string): string | null {
   if (
     /^[a-z][a-z0-9+.-]*:/i.test(normalized) ||
     normalized.startsWith("//") ||
+    normalized.split("/").includes("..") ||
     /[\u0000-\u001f\u007f]/.test(normalized)
   ) {
     return null;
@@ -546,6 +548,61 @@ interface DashboardData {
   generatedAt: string;
 }
 
+function isSafeRelativeReportPath(value: string): boolean {
+  const normalized = value.replace(/\\/g, "/");
+  return (
+    normalized.length > 0 &&
+    !normalized.startsWith("/") &&
+    !/^[A-Za-z]:\//.test(normalized) &&
+    !normalized.split("/").includes("..")
+  );
+}
+
+function sanitizeDashboardData(
+  data: DashboardData,
+  extraSecrets: readonly string[] = [],
+): DashboardData {
+  const redact = (value: string): string => redactSecrets(value, extraSecrets);
+  return {
+    ...data,
+    database: {
+      ...data.database,
+      projectRoot: "",
+      repoName: redact(data.database.repoName),
+      lastSyncedCommit: data.database.lastSyncedCommit
+        ? redact(data.database.lastSyncedCommit)
+        : null,
+      lastSyncedSessionTs: data.database.lastSyncedSessionTs
+        ? redact(data.database.lastSyncedSessionTs)
+        : null,
+      updatedAt: redact(data.database.updatedAt),
+      memories: data.database.memories.map((memory) => ({
+        ...memory,
+        title: redact(memory.title),
+        rule: redact(memory.rule),
+        rationale: redact(memory.rationale),
+        files: memory.files
+          .filter(isSafeRelativeReportPath)
+          .map((file) => redact(file.replace(/\\/g, "/"))),
+        symbols: memory.symbols.map(redact),
+        evidenceCommits: memory.evidenceCommits.map(redact),
+        evidenceSessions: [],
+        antiPatterns: memory.antiPatterns.map(redact),
+        createdAt: redact(memory.createdAt),
+        updatedAt: redact(memory.updatedAt),
+      })),
+    },
+    runs: data.runs.map((run) => ({
+      ...run,
+      kind: redact(run.kind),
+      timestamp: redact(run.timestamp),
+    })),
+    branch: data.branch ? redact(data.branch) : null,
+    model: redact(data.model),
+    generatedAt: redact(data.generatedAt),
+  };
+}
+
 function publicDashboardData(data: DashboardData): Record<string, unknown> {
   return {
     database: {
@@ -588,13 +645,14 @@ function publicDashboardData(data: DashboardData): Record<string, unknown> {
   };
 }
 
-function renderDashboard(data: DashboardData): string {
-  const { database, runs, metrics, branch, model, generatedAt } = data;
+function renderDashboard(data: DashboardData, extraSecrets: readonly string[] = []): string {
+  const safeData = sanitizeDashboardData(data, extraSecrets);
+  const { database, runs, metrics, branch, model, generatedAt } = safeData;
   const sortedRuns = [...runs].sort((a, b) => b.timestamp.localeCompare(a.timestamp));
   const shortSha = database.lastSyncedCommit?.slice(0, 7) ?? "not synced";
   const memoryCards = database.memories.map(renderMemoryCard).join("\n");
   const runRows = sortedRuns.map(renderRunRow).join("\n");
-  const embeddedData = serializeJsonForHtml(publicDashboardData(data));
+  const embeddedData = serializeJsonForHtml(publicDashboardData(safeData));
 
   return `<!doctype html>
 <html lang="en" data-theme="dark">
@@ -716,15 +774,17 @@ export function generateHtmlReport(
   } catch {
     branch = null;
   }
+  const config = resolveConfig();
+  const extraSecrets = config.apiKey ? [config.apiKey] : [];
   const data: DashboardData = {
     database,
     runs,
     metrics: calculateDashboardMetrics(database, runs),
     branch,
-    model: resolveConfig().model,
+    model: config.model,
     generatedAt: new Date().toISOString(),
   };
-  atomicWrite(reportPath, renderDashboard(data));
+  atomicWrite(reportPath, renderDashboard(data, extraSecrets));
   return {
     reportPath,
     memoryCount: database.memories.length,

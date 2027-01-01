@@ -3940,50 +3940,50 @@ var require_fast_uri = __commonJS({
       schemelessOptions.skipEscape = true;
       return serialize(resolved, schemelessOptions);
     }
-    function resolveComponent(base, relative3, options, skipNormalization) {
+    function resolveComponent(base, relative4, options, skipNormalization) {
       const target = {};
       if (!skipNormalization) {
         base = parse3(serialize(base, options), options);
-        relative3 = parse3(serialize(relative3, options), options);
+        relative4 = parse3(serialize(relative4, options), options);
       }
       options = options || {};
-      if (!options.tolerant && relative3.scheme) {
-        target.scheme = relative3.scheme;
-        target.userinfo = relative3.userinfo;
-        target.host = relative3.host;
-        target.port = relative3.port;
-        target.path = removeDotSegments(relative3.path || "");
-        target.query = relative3.query;
+      if (!options.tolerant && relative4.scheme) {
+        target.scheme = relative4.scheme;
+        target.userinfo = relative4.userinfo;
+        target.host = relative4.host;
+        target.port = relative4.port;
+        target.path = removeDotSegments(relative4.path || "");
+        target.query = relative4.query;
       } else {
-        if (relative3.userinfo !== void 0 || relative3.host !== void 0 || relative3.port !== void 0) {
-          target.userinfo = relative3.userinfo;
-          target.host = relative3.host;
-          target.port = relative3.port;
-          target.path = removeDotSegments(relative3.path || "");
-          target.query = relative3.query;
+        if (relative4.userinfo !== void 0 || relative4.host !== void 0 || relative4.port !== void 0) {
+          target.userinfo = relative4.userinfo;
+          target.host = relative4.host;
+          target.port = relative4.port;
+          target.path = removeDotSegments(relative4.path || "");
+          target.query = relative4.query;
         } else {
-          if (!relative3.path) {
+          if (!relative4.path) {
             target.path = base.path;
-            if (relative3.query !== void 0) {
-              target.query = relative3.query;
+            if (relative4.query !== void 0) {
+              target.query = relative4.query;
             } else {
               target.query = base.query;
             }
           } else {
-            if (relative3.path[0] === "/") {
-              target.path = removeDotSegments(relative3.path);
+            if (relative4.path[0] === "/") {
+              target.path = removeDotSegments(relative4.path);
             } else {
               const baseHasAuthority = base.userinfo !== void 0 || base.host !== void 0 || base.port !== void 0;
               if (baseHasAuthority && !base.path) {
-                target.path = "/" + relative3.path;
+                target.path = "/" + relative4.path;
               } else if (!base.path) {
-                target.path = relative3.path;
+                target.path = relative4.path;
               } else {
-                target.path = base.path.slice(0, base.path.lastIndexOf("/") + 1) + relative3.path;
+                target.path = base.path.slice(0, base.path.lastIndexOf("/") + 1) + relative4.path;
               }
               target.path = base.scheme === void 0 && !baseHasAuthority && target.path[0] !== "/" ? removeDotSegmentsRelative(target.path) : removeDotSegments(target.path);
             }
-            target.query = relative3.query;
+            target.query = relative4.query;
           }
           target.userinfo = base.userinfo;
           target.host = base.host;
@@ -3991,7 +3991,7 @@ var require_fast_uri = __commonJS({
         }
         target.scheme = base.scheme;
       }
-      target.fragment = relative3.fragment;
+      target.fragment = relative4.fragment;
       return target;
     }
     function equal(uriA, uriB, options) {
@@ -37649,8 +37649,8 @@ var Step5Client = class {
 };
 
 // src/tools/register-tools.ts
-import { readFileSync as readFileSync3, statSync as statSync3 } from "node:fs";
-import { basename as basename4, resolve as resolve6 } from "node:path";
+import { readFileSync as readFileSync3, realpathSync as realpathSync2, statSync as statSync3 } from "node:fs";
+import { basename as basename4, isAbsolute as isAbsolute2, relative as relative3, resolve as resolve6, sep as sep3 } from "node:path";
 
 // src/baseline/heuristic-guard.ts
 var SEVERITY_RANK = {
@@ -38155,7 +38155,7 @@ var GITHUB_TOKEN_PATTERN = /\bgh[pousr]_[A-Za-z0-9_]{20,}\b/g;
 var GITHUB_PAT_PATTERN = /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g;
 var AWS_KEY_PATTERN = /\bAKIA[0-9A-Z]{16}\b/g;
 var ASSIGNMENT_PATTERN = /\b([A-Za-z0-9_]*?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|password|secret))\s*[:=]\s*["']?[A-Za-z0-9._~+/-]{8,}["']?/gi;
-var JSON_SECRET_PATTERN = /("(?:api[_-]?key|apiKey|access[_-]?token|accessToken|refresh[_-]?token|refreshToken|password|secret)"\s*:\s*")[^"]{8,}(")/gi;
+var JSON_SECRET_PATTERN = /("[A-Za-z0-9_-]*?(?:api[_-]?key|apiKey|access[_-]?token|accessToken|refresh[_-]?token|refreshToken|auth[_-]?token|authToken|password|secret)"\s*:\s*")[^"]{8,}(")/gi;
 function redactSecrets(text, extraSecrets = []) {
   let redacted = text.replace(PRIVATE_KEY_PATTERN, "[REDACTED_PRIVATE_KEY]").replace(BEARER_PATTERN, "Bearer [REDACTED]").replace(SK_PATTERN, "[REDACTED_API_KEY]").replace(GITHUB_TOKEN_PATTERN, "[REDACTED_GITHUB_TOKEN]").replace(GITHUB_PAT_PATTERN, "[REDACTED_GITHUB_TOKEN]").replace(AWS_KEY_PATTERN, "[REDACTED_AWS_KEY]").replace(JSON_SECRET_PATTERN, "$1[REDACTED]$2").replace(ASSIGNMENT_PATTERN, "$1=[REDACTED]");
   for (const secret of [...extraSecrets].filter(Boolean).sort((a, b) => b.length - a.length)) {
@@ -38610,7 +38610,7 @@ function formatPercent(value) {
 }
 function safeFileHref(filePath) {
   const normalized = filePath.replace(/\\/g, "/");
-  if (/^[a-z][a-z0-9+.-]*:/i.test(normalized) || normalized.startsWith("//") || /[\u0000-\u001f\u007f]/.test(normalized)) {
+  if (/^[a-z][a-z0-9+.-]*:/i.test(normalized) || normalized.startsWith("//") || normalized.split("/").includes("..") || /[\u0000-\u001f\u007f]/.test(normalized)) {
     return null;
   }
   return normalized.split("/").map(encodeURIComponent).join("/");
@@ -38956,6 +38956,45 @@ var DASHBOARD_SCRIPT = `
   applyFilters();
 })();
 `;
+function isSafeRelativeReportPath(value) {
+  const normalized = value.replace(/\\/g, "/");
+  return normalized.length > 0 && !normalized.startsWith("/") && !/^[A-Za-z]:\//.test(normalized) && !normalized.split("/").includes("..");
+}
+function sanitizeDashboardData(data, extraSecrets = []) {
+  const redact = (value) => redactSecrets(value, extraSecrets);
+  return {
+    ...data,
+    database: {
+      ...data.database,
+      projectRoot: "",
+      repoName: redact(data.database.repoName),
+      lastSyncedCommit: data.database.lastSyncedCommit ? redact(data.database.lastSyncedCommit) : null,
+      lastSyncedSessionTs: data.database.lastSyncedSessionTs ? redact(data.database.lastSyncedSessionTs) : null,
+      updatedAt: redact(data.database.updatedAt),
+      memories: data.database.memories.map((memory) => ({
+        ...memory,
+        title: redact(memory.title),
+        rule: redact(memory.rule),
+        rationale: redact(memory.rationale),
+        files: memory.files.filter(isSafeRelativeReportPath).map((file2) => redact(file2.replace(/\\/g, "/"))),
+        symbols: memory.symbols.map(redact),
+        evidenceCommits: memory.evidenceCommits.map(redact),
+        evidenceSessions: [],
+        antiPatterns: memory.antiPatterns.map(redact),
+        createdAt: redact(memory.createdAt),
+        updatedAt: redact(memory.updatedAt)
+      }))
+    },
+    runs: data.runs.map((run) => ({
+      ...run,
+      kind: redact(run.kind),
+      timestamp: redact(run.timestamp)
+    })),
+    branch: data.branch ? redact(data.branch) : null,
+    model: redact(data.model),
+    generatedAt: redact(data.generatedAt)
+  };
+}
 function publicDashboardData(data) {
   return {
     database: {
@@ -38997,13 +39036,14 @@ function publicDashboardData(data) {
     generatedAt: data.generatedAt
   };
 }
-function renderDashboard(data) {
-  const { database, runs, metrics, branch, model, generatedAt } = data;
+function renderDashboard(data, extraSecrets = []) {
+  const safeData = sanitizeDashboardData(data, extraSecrets);
+  const { database, runs, metrics, branch, model, generatedAt } = safeData;
   const sortedRuns = [...runs].sort((a, b) => b.timestamp.localeCompare(a.timestamp));
   const shortSha = database.lastSyncedCommit?.slice(0, 7) ?? "not synced";
   const memoryCards = database.memories.map(renderMemoryCard).join("\n");
   const runRows = sortedRuns.map(renderRunRow).join("\n");
-  const embeddedData = serializeJsonForHtml(publicDashboardData(data));
+  const embeddedData = serializeJsonForHtml(publicDashboardData(safeData));
   return `<!doctype html>
 <html lang="en" data-theme="dark">
 <head>
@@ -39115,15 +39155,17 @@ function generateHtmlReport(projectPath2, database, runs, outputDir) {
   } catch {
     branch = null;
   }
+  const config3 = resolveConfig();
+  const extraSecrets = config3.apiKey ? [config3.apiKey] : [];
   const data = {
     database,
     runs,
     metrics: calculateDashboardMetrics(database, runs),
     branch,
-    model: resolveConfig().model,
+    model: config3.model,
     generatedAt: (/* @__PURE__ */ new Date()).toISOString()
   };
-  atomicWrite(reportPath, renderDashboard(data));
+  atomicWrite(reportPath, renderDashboard(data, extraSecrets));
   return {
     reportPath,
     memoryCount: database.memories.length,
@@ -39405,6 +39447,63 @@ function guardMarkdown(report) {
 function normalizeGroundPath(value) {
   return value.replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase();
 }
+function isSafeRelativeFilePath(value) {
+  const normalized = value.replace(/\\/g, "/");
+  return normalized.length > 0 && !normalized.startsWith("/") && !/^[A-Za-z]:\//.test(normalized) && !normalized.split("/").includes("..");
+}
+function fileExistsInsideProject(projectPath2, filePath) {
+  if (!isSafeRelativeFilePath(filePath)) {
+    return false;
+  }
+  try {
+    const root = realpathSync2(projectPath2);
+    const candidate = realpathSync2(resolve6(projectPath2, filePath));
+    const rel = relative3(root, candidate);
+    return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep3}`) && !isAbsolute2(rel) && statSync3(candidate).isFile();
+  } catch {
+    return false;
+  }
+}
+function sessionFileIsGrounded(projectPath2, filePath, sourceText) {
+  if (!isSafeRelativeFilePath(filePath)) {
+    return false;
+  }
+  const normalized = filePath.replace(/\\/g, "/");
+  return sourceText.includes(filePath) || sourceText.replace(/\\/g, "/").includes(normalized) || fileExistsInsideProject(projectPath2, filePath);
+}
+function parseDiffSections(diff) {
+  const sections = /* @__PURE__ */ new Map();
+  let current = null;
+  for (const line of diff.split(/\r?\n/)) {
+    const header = /^diff --git a\/(.+?) b\/(.+)$/.exec(line);
+    if (header) {
+      current = normalizeGroundPath(header[2] ?? header[1] ?? "");
+      if (!sections.has(current)) {
+        sections.set(current, []);
+      }
+      sections.get(current)?.push(line);
+      continue;
+    }
+    const newFile = /^\+\+\+ b\/(.+)$/.exec(line);
+    if (newFile) {
+      const path = normalizeGroundPath(newFile[1] ?? "");
+      if (path && path !== current) {
+        current = path;
+        if (!sections.has(current)) {
+          sections.set(current, []);
+        }
+      }
+      if (current) {
+        sections.get(current)?.push(line);
+      }
+      continue;
+    }
+    if (current) {
+      sections.get(current)?.push(line);
+    }
+  }
+  return new Map([...sections].map(([path, lines]) => [path, lines.join("\n")]));
+}
 function normalizeDiffText(value) {
   return value.split(/\r?\n/).map((line) => line.trim().replace(/^[+-](?=\S)/, "")).join(" ").replace(/\s+/g, " ").trim();
 }
@@ -39415,7 +39514,9 @@ function groundGuardResult(database, diffFiles, diff, step5) {
   const violations = [];
   const ungroundedReferences = [];
   const normalizedDiffFiles = new Set(diffFiles.map(normalizeGroundPath));
-  const normalizedDiff = normalizeDiffText(diff);
+  const normalizedDiffSections = new Map(
+    [...parseDiffSections(diff)].map(([path, section]) => [path, normalizeDiffText(section)])
+  );
   for (const violation of step5.data.violations) {
     const memory = active.get(violation.memory_id);
     if (!memory) {
@@ -39425,7 +39526,14 @@ function groundGuardResult(database, diffFiles, diff, step5) {
       });
       continue;
     }
-    const evidenceCommit = violation.evidence_commit ? resolveCommitSha(violation.evidence_commit, memory.evidenceCommits) : memory.evidenceCommits[0] ?? "";
+    if (memory.evidenceCommits.length > 0 && violation.evidence_commit.trim() === "") {
+      ungroundedReferences.push({
+        memoryId: memory.id,
+        reason: "Commit-backed memory requires an explicit evidence commit citation."
+      });
+      continue;
+    }
+    const evidenceCommit = violation.evidence_commit ? resolveCommitSha(violation.evidence_commit, memory.evidenceCommits) : "";
     if (violation.evidence_commit && !evidenceCommit) {
       ungroundedReferences.push({
         memoryId: memory.id,
@@ -39443,15 +39551,14 @@ function groundGuardResult(database, diffFiles, diff, step5) {
       });
       continue;
     }
-    if (violation.diff_excerpt.trim() !== "") {
-      const normalizedExcerpt = normalizeDiffText(violation.diff_excerpt);
-      if (!normalizedExcerpt || !normalizedDiff.includes(normalizedExcerpt)) {
-        ungroundedReferences.push({
-          memoryId: memory.id,
-          reason: `Diff excerpt for ${violation.file} is not present in the inspected diff.`
-        });
-        continue;
-      }
+    const normalizedExcerpt = normalizeDiffText(violation.diff_excerpt);
+    const fileSection = normalizedDiffSections.get(normalizedFile);
+    if (!normalizedExcerpt || !fileSection || !fileSection.includes(normalizedExcerpt)) {
+      ungroundedReferences.push({
+        memoryId: memory.id,
+        reason: `Diff excerpt for ${violation.file} is not present in that file's inspected diff section.`
+      });
+      continue;
     }
     violations.push({
       memoryId: memory.id,
@@ -39620,7 +39727,9 @@ ${syncSummaryLines(database, agentsMdUpdated2).join("\n")}`,
         severity: memory.severity,
         rule: redactSecrets(memory.rule, extraSecrets),
         rationale: redactSecrets(memory.rationale, extraSecrets),
-        files: memory.files.filter((file2) => commits.length === 0 || batchFiles.has(normalizeGroundPath(file2))).map((file2) => redactSecrets(file2, extraSecrets)),
+        files: memory.files.filter(
+          (file2) => commits.length === 0 ? sessionFileIsGrounded(path, file2, sourceText) : batchFiles.has(normalizeGroundPath(file2))
+        ).map((file2) => redactSecrets(file2, extraSecrets)),
         symbols: memory.symbols.filter((symbol2) => sourceText.includes(symbol2)).map((symbol2) => redactSecrets(symbol2, extraSecrets)).filter((symbol2) => !symbol2.includes("[REDACTED]")),
         evidenceCommits: [
           ...new Set(
@@ -39971,25 +40080,27 @@ Cached tokens: ${step5.usage.cachedTokens}. Estimated savings: $${step5.savedCos
         evidenceCommit = resolved;
       }
       const previousIds = new Set(database.memories.map((memory) => memory.id));
+      const extraSecrets = dependencies.config.apiKey ? [dependencies.config.apiKey] : [];
+      const title = redactSecrets(input2.title, extraSecrets);
       const merged = mergeMemories(database.memories, [
         {
           id: "MEM-001",
-          title: input2.title,
+          title,
           category: input2.category,
           severity: input2.severity,
-          rule: input2.rule,
-          rationale: input2.rationale,
+          rule: redactSecrets(input2.rule, extraSecrets),
+          rationale: redactSecrets(input2.rationale, extraSecrets),
           files: input2.files,
           symbols: input2.symbols,
           evidenceCommits: evidenceCommit ? [evidenceCommit] : [],
           evidenceSessions: [],
-          antiPatterns: input2.antiPatterns,
+          antiPatterns: input2.antiPatterns.map((pattern) => redactSecrets(pattern, extraSecrets)),
           status: "active",
           createdAt: timestamp,
           updatedAt: timestamp
         }
       ]);
-      const recorded = merged.find((memory) => !previousIds.has(memory.id)) ?? merged.find((memory) => memory.title === input2.title) ?? merged.at(-1);
+      const recorded = merged.find((memory) => !previousIds.has(memory.id)) ?? merged.find((memory) => memory.title === title) ?? merged.at(-1);
       if (!recorded) {
         throw new Error("Memory was not persisted.");
       }

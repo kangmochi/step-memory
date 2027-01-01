@@ -70,7 +70,7 @@ test("extractStepCodeSessions parses real message shapes and redacts secrets", (
       timestamp: "2026-01-01T00:00:04.000Z",
       message: {
         role: "user",
-        content: 'Plain STEPMEMORY_API_KEY=plainsecretvalue github_pat_abcdefghijklmnopqrstuvwxyz "apiKey":"jsonsecretvalue"',
+        content: 'Plain STEPMEMORY_API_KEY=plainsecretvalue github_pat_abcdefghijklmnopqrstuvwxyz "apiKey":"jsonsecretvalue" "STEPFUN_API_KEY":"prefixedsessionsecret"',
       },
     }),
     JSON.stringify({
@@ -117,7 +117,8 @@ test("extractStepCodeSessions parses real message shapes and redacts secrets", (
   assert.match(session?.content ?? "", /STEPMEMORY_API_KEY=\[REDACTED\]/);
   assert.match(session?.content ?? "", /REDACTED_GITHUB_TOKEN/);
   assert.match(session?.content ?? "", /\\?"apiKey\\?":\\?"\[REDACTED\]\\?"/);
-  assert.doesNotMatch(session?.content ?? "", /plainsecretvalue|jsonsecretvalue/);
+  assert.match(session?.content ?? "", /\\?"STEPFUN_API_KEY\\?":\\?"\[REDACTED\]\\?"/);
+  assert.doesNotMatch(session?.content ?? "", /plainsecretvalue|jsonsecretvalue|prefixedsessionsecret/);
 
   const bounded = extractStepCodeSessions(project, { stepCodeHome, maxChars: 80 });
   assert.equal(bounded[0]?.truncated, true);
