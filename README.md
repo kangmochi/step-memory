@@ -1,6 +1,8 @@
 # StepMemory
 
-[Watch the walkthrough](https://youtu.be/VIDEO_ID)
+[![StepMemory — Zero-Hook Engineering Memory powered by Step 5](docs/hero-banner.jpg)](https://youtu.be/cMI06BJzBAM)
+
+[Watch the walkthrough](https://youtu.be/cMI06BJzBAM)
 
 **Zero-hook, cross-session engineering memory and citation-backed regression guarding for Step Code, powered by Step 5.**
 
@@ -140,7 +142,7 @@ Verified live on `0aba69c` against `https://api.stepfun.ai/v1`:
 
 Without Step 5 caught **1/3** real regressions (**2/4** overall). With Step 5 caught **3/3** real regressions with exact commit citations and **0** false blocks (**4/4** overall, **33.8s** total suite).
 
-Prompt-cache note: this compact 12-commit demo fixture recorded `0` cached tokens in the verified run. The byte-stable canonical memory prefix is designed and unit-tested to capture automatic Step 5 prompt caching (`cached_tokens`) on larger real-world repositories.
+Prompt-cache note: this compact 12-commit demo fixture recorded `0` cached tokens in the verified run. The byte-stable canonical memory prefix is designed and unit-tested to capture automatic Step 5 prompt caching (`cached_tokens`) on larger real-world repositories. A subsequent live benchmark re-run on `43b9b3b` recorded **5,120** live cached tokens (**$0.004608** estimated savings) across 7 runs while still passing **4/4** cases with exact commit citations.
 
 ## Two-minute judge reproduction
 
